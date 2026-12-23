@@ -46,10 +46,11 @@ namespace opencorr
 	//that where a single aggregate RMS number does not.
 	//
 	//Scope note: covers checkerboard targets (cv::findChessboardCorners) and
-	//dot targets with 3 "donut" marker dots for axis/origin determination
-	//(DICe::Calibration::extract_dot_target_points(), DICe_OpenCVServerUtils.cpp
-	//opencv_dot_targets()/get_dot_markers()/reorder_keypoints() -- dicengine/dice,
-	//BSD-3-Clause). Unlike checkerboard detection (all-or-nothing: every internal
+	//dot targets with 3 "donut" marker dots for axis/origin determination. The target is
+	//DICe's (DICe::Calibration::extract_dot_target_points(), dicengine/dice, BSD-3-Clause);
+	//how it is found was ported from there too, and replaced 2026-12-23: that finder lost the
+	//board to its own lettering and to noise, and put the dots 0.07 px off where this one
+	//puts them within 0.01 (dot_target_smoke_test.cpp). Unlike checkerboard detection (all-or-nothing: every internal
 	//corner or none), dot-target detection is inherently partial -- individual
 	//dots can be missed to lighting/occlusion -- so each detected image/pair
 	//carries its own subset of object_points_template rather than assuming the
@@ -101,6 +102,12 @@ namespace opencorr
 		bool addImage(const std::string& image_path);
 		int imageCount() const;
 
+		//what was found in an added image: where each point is in the picture, and which point
+		//of the target it is (= row*board_width + col), in the same order. For showing a
+		//user what was read. Throws for an image that was never added.
+		const std::vector<cv::Point2f>& imagePoints(int image) const;
+		const std::vector<int>& gridIndices(int image) const;
+
 		//run single-camera calibration on all successfully-added images;
 		//fills camera.intrinsics and updates its matrices; returns the RMS reprojection error
 		float calibrate(Calibration& camera);
@@ -108,25 +115,10 @@ namespace opencorr
 		//detect the calibration target in a left/right image pair; returns true only if
 		//found in both, and (for dot targets) at least one point is common to both images
 		//
-		//Known residual risk (dot targets) -- left/right each independently choose which
-		//detected donut marker is "origin" via reorderMarkers()'s own dense-fiducial-line
-		//vote (oc_camera_calibrator.cpp): a geometric property of the physical target, so
-		//left and right agreeing is the expected case. But the vote is DATA-dependent (dot
-		//dropout from occlusion/lighting can weaken a line's count), so a partial detection
-		//affecting one view but not the other could in principle make the two sides pick
-		//DIFFERENT physical markers as origin -- silently offsetting that view's entire grid
-		//numbering relative to the other's. This is not directly checkable from grid indices
-		//alone: the common-point matching below only compares index NUMBERS, which stay
-		//internally consistent even under a systematic offset, so it cannot distinguish
-		//"these indices refer to the same physical dots" from "these indices happen to
-		//collide numerically." In practice a genuine origin disagreement offsets EVERY
-		//index, which collapses the common-point overlap to little more than chance and
-		//gets caught by the existing 70%-common-points floor (see addImagePair()'s own
-		//implementation) -- but that is an indirect consequence, not a targeted check, and
-		//a rare partial disagreement could in principle still clear it. A fully robust fix
-		//needs pixel-geometry cross-referencing (e.g. a homography-consistency check across
-		//the matched point sets), not just index comparison -- future work if this shows up
-		//in practice, not implemented here.
+		//Left and right each find the board on their own. The numbering of a dot target is
+		//accepted only where counting dot by dot from the origin ring arrives at the other
+		//two rings in the places the board has them, so the two views cannot number the
+		//same dot differently.
 		bool addImagePair(const std::string& left_image_path, const std::string& right_image_path);
 		int pairCount() const;
 
