@@ -12,12 +12,39 @@
  * More information about OpenCorr can be found at https://www.opencorr.org/
  */
 
+#include <algorithm>
+#include <cmath>
 #include <omp.h>
 
 #include "oc_strain.h"
 
 namespace opencorr
 {
+	namespace
+	{
+		//distance to the farthest of the POIs used in a fit, see POI::strain_reach
+		inline float distanceBetween(const Point3D& a, const Point2D& b)
+		{
+			return std::hypot(b.x - a.x, b.y - a.y);
+		}
+
+		inline float distanceBetween(const Point3D& a, const Point3D& b)
+		{
+			return std::hypot(std::hypot(b.x - a.x, b.y - a.y), b.z - a.z);
+		}
+
+		template <typename POI>
+		float farthestNeighbor(const Point3D& center, const std::vector<POI>& pois_fit)
+		{
+			float farthest = 0.f;
+			for (const auto& neighbor : pois_fit)
+			{
+				farthest = std::max(farthest, distanceBetween(center, neighbor));
+			}
+			return farthest;
+		}
+	}
+
 	NearestNeighbor* Strain::getInstance(int tid)
 	{
 		if (tid >= (int)instance_pool.size())
@@ -229,6 +256,8 @@ namespace opencorr
 			float vx = v_gradient(1, 0);
 			float vy = v_gradient(2, 0);
 
+			poi->strain_reach = farthestNeighbor(current_point, pois_fit);
+
 			if (approximation == 1)
 			{
 				//calculate the Cauchy strain and save them for output
@@ -350,6 +379,8 @@ namespace opencorr
 			float wx = w_gradient(1, 0);
 			float wy = w_gradient(2, 0);
 			float wz = w_gradient(3, 0);
+
+			poi->strain_reach = farthestNeighbor(current_point, pois_fit);
 
 			if (approximation == 1)
 			{
@@ -474,6 +505,8 @@ namespace opencorr
 			float wx = w_gradient(1, 0);
 			float wy = w_gradient(2, 0);
 			float wz = w_gradient(3, 0);
+
+			poi->strain_reach = farthestNeighbor(current_point, pois_fit);
 
 			if (approximation == 1)
 			{

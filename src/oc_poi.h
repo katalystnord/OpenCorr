@@ -116,6 +116,7 @@ namespace opencorr
 		DeformationVector2D deformation;
 		Result2D result;
 		StrainVector2D strain;
+		float strain_reach; //distance to the farthest neighbor used in the strain fit, see Strain
 		Point2D subset_radius;
 
 		inline POI2D(int x, int y) :Point2D(x, y)
@@ -141,6 +142,7 @@ namespace opencorr
 			std::fill(std::begin(deformation.p), std::end(deformation.p), 0.f);
 			std::fill(std::begin(result.r), std::end(result.r), 0.f);
 			std::fill(std::begin(strain.e), std::end(strain.e), 0.f);
+			strain_reach = 0.f;
 			subset_radius.x = 0.f;
 			subset_radius.y = 0.f;
 		}
@@ -155,6 +157,7 @@ namespace opencorr
 		Result2DS result;
 		Point3D ref_coor, tar_coor;
 		StrainVector3D strain;
+		float strain_reach; //distance to the farthest neighbor used in the strain fit, see Strain
 		Point2D subset_radius;
 
 		inline POI2DS(int x, int y) :Point2D(x, y)
@@ -180,6 +183,7 @@ namespace opencorr
 			std::fill(std::begin(deformation.p), std::end(deformation.p), 0.f);
 			std::fill(std::begin(result.r), std::end(result.r), 0.f);
 			std::fill(std::begin(strain.e), std::end(strain.e), 0.f);
+			strain_reach = 0.f;
 
 			ref_coor.x = 0.f;
 			ref_coor.y = 0.f;
@@ -201,6 +205,7 @@ namespace opencorr
 		DeformationVector3D deformation;
 		Result3D result;
 		StrainVector3D strain;
+		float strain_reach; //distance to the farthest neighbor used in the strain fit, see Strain
 		Point3D subset_radius;
 
 		inline POI3D(int x, int y, int z) :Point3D(x, y, z)
@@ -226,6 +231,7 @@ namespace opencorr
 			std::fill(std::begin(deformation.p), std::end(deformation.p), 0.f);
 			std::fill(std::begin(result.r), std::end(result.r), 0.f);
 			std::fill(std::begin(strain.e), std::end(strain.e), 0.f);
+			strain_reach = 0.f;
 			subset_radius.x = 0.f;
 			subset_radius.y = 0.f;
 			subset_radius.z = 0.f;

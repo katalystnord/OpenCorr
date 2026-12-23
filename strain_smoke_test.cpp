@@ -14,6 +14,12 @@
     column identically zero -- rank-deficient, less than 3. Confirms the
     guard added to Strain::compute() actually fires (leaves strain at its
     untouched default) instead of solving into an arbitrary result.
+ 3. Reach: every fit reports the distance to the farthest POI it used. On a
+    10 px lattice a 30 px radius uses nothing at 30 px exactly, so an interior
+    fit reaches sqrt(20^2 + 20^2); a POI the ZNCC threshold excludes does not
+    count; and a radius too small for the minimum reaches outside itself. For
+    POI2D, POI2DS and POI3D alike. NEGATIVE CHECK (2026-12-23): with the
+    subregion radius reported instead, all six of the fitted cases fail.
 */
 
 #include <iostream>
@@ -99,6 +105,66 @@ int main()
 		<< " eyy=" << degenerate_queue[0].strain.eyy << " exy=" << degenerate_queue[0].strain.exy << endl;
 	cout << "  " << (guard_ok ? "PASS" : "FAIL") << ": degenerate (rank-deficient) local fit left strain untouched, not solved into a value" << endl;
 	if (!guard_ok) failures++;
+
+	//--- reach of the fit ---
+	cout << endl << "=== Reach: the farthest POI each fit used ===" << endl;
+	auto check = [&failures](const char* what, float got, float expected)
+	{
+		bool ok = fabs(got - expected) < 1e-3f;
+		cout << "  " << (ok ? "PASS" : "FAIL") << ": " << what << ", reach " << got
+			<< ", expected " << expected << endl;
+		if (!ok) failures++;
+	};
+	check("a degenerate fit leaves the reach untouched", degenerate_queue[0].strain_reach, 0.f);
+
+	const int side = 11, center = 5 * side + 5; //the POI at (50, 50)
+	auto reachAt = [&](float radius, int minimum, bool drop_corner_ring)
+	{
+		vector<POI2D> queue = poi_queue;
+		for (auto& poi : queue)
+		{
+			poi.strain_reach = 0.f;
+			if (drop_corner_ring && fabs(poi.x - 50.f) == 20.f && fabs(poi.y - 50.f) == 20.f)
+				poi.result.zncc = 0.5f;
+		}
+		Strain reach_strain(radius, minimum, 4);
+		reach_strain.prepare(queue);
+		reach_strain.compute(queue);
+		return queue[center].strain_reach;
+	};
+	check("2D, a POI exactly on the radius is not used", reachAt(30.f, 4, false), sqrt(800.f));
+	check("2D, just past it, it is", reachAt(30.01f, 4, false), 30.f);
+	check("2D, a POI below the ZNCC threshold does not count", reachAt(30.f, 4, true), sqrt(500.f));
+	check("2D, a radius too small for the minimum reaches outside it", reachAt(6.f, 9, false), sqrt(200.f));
+
+	//ref_coor is given out of plane, or the fit is rank deficient in z; and at ten times
+	//the scale, so a reach taken in the wrong coordinates cannot pass
+	vector<POI2DS> stereo_queue;
+	for (auto& flat : poi_queue)
+	{
+		POI2DS poi(Point2D(flat.x, flat.y));
+		poi.ref_coor = Point3D(flat.x * 10.f, flat.y * 10.f, (flat.x - 50.f) * (flat.y - 50.f) * 0.1f);
+		poi.result.r1r2_zncc = poi.result.r1t1_zncc = poi.result.r1t2_zncc = 1.f;
+		stereo_queue.push_back(poi);
+	}
+	Strain stereo_strain(30.f, 5, 4);
+	stereo_strain.prepare(stereo_queue);
+	stereo_strain.compute(stereo_queue);
+	check("stereo, in reference-view pixels", stereo_queue[center].strain_reach, sqrt(800.f));
+
+	vector<POI3D> volume_queue;
+	for (int z = 0; z <= 60; z += 10)
+		for (int y = 0; y <= 60; y += 10)
+			for (int x = 0; x <= 60; x += 10)
+			{
+				POI3D poi(Point3D((float)x, (float)y, (float)z));
+				poi.result.zncc = 1.f;
+				volume_queue.push_back(poi);
+			}
+	Strain volume_strain(20.f, 5, 4);
+	volume_strain.prepare(volume_queue);
+	volume_strain.compute(volume_queue);
+	check("volume, all three axes", volume_queue[3 * 49 + 3 * 7 + 3].strain_reach, sqrt(300.f));
 
 	cout << endl << (failures == 0 ? "ALL CHECKS PASSED" : "SOME CHECKS FAILED") << " (" << failures << " failure(s))" << endl;
 	return failures == 0 ? 0 : 1;

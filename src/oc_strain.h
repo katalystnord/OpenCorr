@@ -29,6 +29,17 @@ namespace opencorr
 	};
 
 	//calculation of Green-Lagrangian strain
+	//
+	//A neighbor is a POI strictly closer than subregion_radius (nanoflann keeps
+	//distance < radius, so a POI exactly on the radius is NOT used), the POI itself
+	//included. When fewer than neighbor_number_min of them exist, counted before the
+	//ZNCC threshold is applied, the nearest neighbor_number_min POIs are taken instead,
+	//however far outside the subregion they lie.
+	//
+	//Each fit therefore writes, beside the strain, POI::strain_reach: the distance to the
+	//farthest POI it used, in the coordinates the neighbors are searched in (for POI2DS,
+	//its 2D position in the reference view, in pixels). Where no fit was made it is left
+	//untouched, like the strain; after clear() it is 0, which no fit can produce.
 	class Strain
 	{
 	private:
