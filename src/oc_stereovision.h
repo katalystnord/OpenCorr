@@ -38,6 +38,7 @@ namespace opencorr
 		void updateFundementalMatrix();
 		void prepare();
 
+		//NaN in all three coordinates where either point is NaN
 		Point3D reconstruct(Point2D& view1_2d_point, Point2D& view2_2d_point);
 		void reconstruct(std::vector<Point2D>& view1_2d_point_queue, std::vector<Point2D>& view2_2d_point_queue, std::vector<Point3D>& space_3d_point_queue);
 	};

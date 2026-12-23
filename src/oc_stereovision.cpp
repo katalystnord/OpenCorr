@@ -12,6 +12,7 @@
  * More information about OpenCorr can be found at https://www.opencorr.org/
  */
 
+#include <limits>
 #include <omp.h>
  
 #include "oc_stereovision.h"
@@ -71,8 +72,9 @@ namespace opencorr
 	{
 		if (std::isnan(view1_2d_point.x) || std::isnan(view1_2d_point.y) || std::isnan(view2_2d_point.x) || std::isnan(view2_2d_point.y))
 		{
-			Point3D zero_pt;
-			return zero_pt;
+			//not the origin, which is a place: the camera's own
+			const float nowhere = std::numeric_limits<float>::quiet_NaN();
+			return Point3D(nowhere, nowhere, nowhere);
 		}
 		else
 		{

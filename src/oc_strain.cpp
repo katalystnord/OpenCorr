@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <omp.h>
 
 #include "oc_strain.h"
@@ -42,6 +43,13 @@ namespace opencorr
 				farthest = std::max(farthest, distanceBetween(center, neighbor));
 			}
 			return farthest;
+		}
+
+		//whether both shapes hold this POI: a match that failed has no coordinates
+		bool located(const POI2DS& poi)
+		{
+			return std::isfinite(poi.ref_coor.x) && std::isfinite(poi.ref_coor.y) && std::isfinite(poi.ref_coor.z)
+				&& std::isfinite(poi.deformation.u) && std::isfinite(poi.deformation.v) && std::isfinite(poi.deformation.w);
 		}
 	}
 
@@ -290,6 +298,12 @@ namespace opencorr
 
 	void Strain::compute(POI2DS* poi, std::vector<POI2DS>& poi_queue)
 	{
+		//a POI that was not located in space, or not both times, has no surface around it
+		if (!located(*poi))
+		{
+			return;
+		}
+
 		//get instance of NearestNeighbor according to thread id
 		NearestNeighbor* neighbor_search = getInstance(omp_get_thread_num());
 
@@ -298,6 +312,16 @@ namespace opencorr
 
 		//POI queue for displacment field fitting
 		std::vector<POI2DS> pois_fit;
+		auto use = [&](const POI2DS& neighbor)
+		{
+			if (neighbor.result.r1r2_zncc >= zncc_threshold
+				&& neighbor.result.r1t1_zncc >= zncc_threshold
+				&& neighbor.result.r1t2_zncc >= zncc_threshold
+				&& located(neighbor))
+			{
+				pois_fit.push_back(neighbor);
+			}
+		};
 
 		//search the neighbor keypoints in a subregion of given radius
 		std::vector<nanoflann::ResultItem<uint32_t, float>> current_matches;
@@ -306,102 +330,108 @@ namespace opencorr
 		{
 			for (int i = 0; i < neighbor_num; i++)
 			{
-				if (poi_queue[current_matches[i].first].result.r1r2_zncc >= zncc_threshold
-					&& poi_queue[current_matches[i].first].result.r1t1_zncc >= zncc_threshold
-					&& poi_queue[current_matches[i].first].result.r1t2_zncc >= zncc_threshold)
-				{
-					pois_fit.push_back(poi_queue[current_matches[i].first]);
-				}
+				use(poi_queue[current_matches[i].first]);
 			}
 		}
 		else //try KNN search if the obtained neighbor POIs are not enough
 		{
-			std::vector<POI2DS>().swap(pois_fit);
-
 			std::vector<uint32_t> k_neighbors_idx;
 			std::vector<float> squared_distance;
 			neighbor_num = neighbor_search->knnSearch(current_point, k_neighbors_idx, squared_distance);
-
 			for (int i = 0; i < neighbor_num; i++)
 			{
-				if (poi_queue[k_neighbors_idx[i]].result.r1r2_zncc >= zncc_threshold
-					&& poi_queue[k_neighbors_idx[i]].result.r1t1_zncc >= zncc_threshold
-					&& poi_queue[k_neighbors_idx[i]].result.r1t2_zncc >= zncc_threshold)
-				{
-					pois_fit.push_back(poi_queue[k_neighbors_idx[i]]);
-				}
+				use(poi_queue[k_neighbors_idx[i]]);
 			}
 		}
 		neighbor_num = (int)pois_fit.size();
 
 		//terminate the procedure if there are insufficient neighbors for strain calculation
-		if (neighbor_num >= neighbor_number_min)
+		if (neighbor_num < neighbor_number_min)
 		{
-			//create matrices of displacments
-			Eigen::VectorXf u_vector(neighbor_num);
-			Eigen::VectorXf v_vector(neighbor_num);
-			Eigen::VectorXf w_vector(neighbor_num);
-
-			//construct coefficient matrix
-			Eigen::MatrixXf coefficient_matrix = Eigen::MatrixXf::Zero(neighbor_num, 4);
-
-			//fill coefficient matrix, u_vector, v_vector, and w_vector
-			for (int i = 0; i < neighbor_num; i++)
-			{
-				Point3D current_pt_3d = pois_fit[i].ref_coor - poi->ref_coor;
-				coefficient_matrix(i, 0) = 1.f;
-				coefficient_matrix(i, 1) = current_pt_3d.x;
-				coefficient_matrix(i, 2) = current_pt_3d.y;
-				coefficient_matrix(i, 3) = current_pt_3d.z;
-
-				u_vector(i) = pois_fit[i].deformation.u;
-				v_vector(i) = pois_fit[i].deformation.v;
-				w_vector(i) = pois_fit[i].deformation.w;
-			}
-
-			//solve the equations to obtain gradients of u, v, and w -- single shared QR
-			//decomposition (see the 2D compute()'s own comment on why) plus the same
-			//degenerate-fit rank guard
-			Eigen::ColPivHouseholderQR<Eigen::MatrixXf> qr(coefficient_matrix);
-			if (qr.rank() < 4)
-			{
-				return;
-			}
-			Eigen::VectorXf u_gradient = qr.solve(u_vector);
-			Eigen::VectorXf v_gradient = qr.solve(v_vector);
-			Eigen::VectorXf w_gradient = qr.solve(w_vector);
-			float ux = u_gradient(1, 0);
-			float uy = u_gradient(2, 0);
-			float uz = u_gradient(3, 0);
-			float vx = v_gradient(1, 0);
-			float vy = v_gradient(2, 0);
-			float vz = v_gradient(3, 0);
-			float wx = w_gradient(1, 0);
-			float wy = w_gradient(2, 0);
-			float wz = w_gradient(3, 0);
-
-			poi->strain_reach = farthestNeighbor(current_point, pois_fit);
-
-			if (approximation == 1)
-			{
-				//calculate the Cauchy strain and save them for output
-				poi->strain.exx = ux;
-				poi->strain.eyy = vy;
-				poi->strain.ezz = wz;
-				poi->strain.exy = 0.5f * (uy + vx);
-				poi->strain.eyz = 0.5f * (vz + wy);
-				poi->strain.ezx = 0.5f * (wx + uz);
-			}
-			if (approximation == 2)
-			{
-				poi->strain.exx = ux + 0.5f * (ux * ux + vx * vx + wx * wx);
-				poi->strain.eyy = vy + 0.5f * (uy * uy + vy * vy + wy * wy);
-				poi->strain.ezz = wz + 0.5f * (uz * uz + vz * vz + wz * wz);
-				poi->strain.exy = 0.5f * (uy + vx + uy * ux + vy * vx + wy * wx);
-				poi->strain.eyz = 0.5f * (vz + wy + uz * uy + vz * vy + wz * wy);
-				poi->strain.ezx = 0.5f * (wx + uz + ux * uz + vx * vz + wx * wz);
-			}
+			return;
 		}
+
+		//The points lie on a surface, so z follows from x and y, and a fit against all three
+		//cannot tell them apart: it returns the noise in z, amplified by how far the surface
+		//is turned from the camera. So the gradients are taken along the surface, in the
+		//plane that touches it here.
+		//
+		//Double precision: coordinates are hundreds of millimeters from the camera and the
+		//differences that matter are micrometers.
+		Eigen::MatrixXd position(neighbor_num, 3), displacement(neighbor_num, 3);
+		for (int i = 0; i < neighbor_num; i++)
+		{
+			const POI2DS& neighbor = pois_fit[i];
+			position.row(i) << (double)neighbor.ref_coor.x - poi->ref_coor.x,
+				(double)neighbor.ref_coor.y - poi->ref_coor.y,
+				(double)neighbor.ref_coor.z - poi->ref_coor.z;
+			displacement.row(i) << neighbor.deformation.u, neighbor.deformation.v, neighbor.deformation.w;
+		}
+
+		//The plane with the least distance SQUARE TO ITSELF from the points. Fitted as
+		//z = ax + by + c it would lean toward the camera the steeper the surface is.
+		const Eigen::RowVector3d center = position.colwise().mean();
+		const Eigen::MatrixXd centered = position.rowwise() - center;
+		Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> spread(Eigen::Matrix3d(centered.transpose() * centered));
+		//eigenvalues ascend: across the surface, then its narrow and its wide direction.
+		//Points along a line define no surface.
+		if (!(spread.eigenvalues()(1) > 1e-6 * spread.eigenvalues()(2)))
+		{
+			return;
+		}
+
+		//The axes of the strain: z-hat square to the surface and away from the camera (+z),
+		//x-hat the x axis laid down on the surface, y-hat completing them. Facing the camera
+		//they are the image's own axes, so exx, eyy and exy are those of 2D DIC there.
+		Eigen::Vector3d z_hat = spread.eigenvectors().col(0);
+		if (z_hat.z() < 0.0)
+		{
+			z_hat = -z_hat;
+		}
+		Eigen::Vector3d x_hat = Eigen::Vector3d::UnitX() - z_hat.x() * z_hat;
+		if (!(x_hat.norm() > 1e-3))
+		{
+			return; //seen edge-on, where there is nothing to correlate either
+		}
+		x_hat.normalize();
+		Eigen::Matrix3d axes;
+		axes << x_hat, z_hat.cross(x_hat), z_hat;
+
+		//u', v' and w' as linear functions of x' and y'
+		Eigen::MatrixXd coefficient_matrix(neighbor_num, 3);
+		coefficient_matrix.col(0).setOnes();
+		coefficient_matrix.rightCols(2) = position * axes.leftCols(2);
+		Eigen::ColPivHouseholderQR<Eigen::MatrixXd> qr(coefficient_matrix);
+		if (qr.rank() < 3)
+		{
+			return;
+		}
+		const Eigen::MatrixXd gradient = qr.solve(displacement * axes);
+		const double ux = gradient(1, 0), uy = gradient(2, 0);
+		const double vx = gradient(1, 1), vy = gradient(2, 1);
+		const double wx = gradient(1, 2), wy = gradient(2, 2);
+
+		poi->strain_reach = farthestNeighbor(current_point, pois_fit);
+
+		if (approximation == 1)
+		{
+			//calculate the Cauchy strain and save them for output
+			poi->strain.exx = (float)ux;
+			poi->strain.eyy = (float)vy;
+			poi->strain.exy = (float)(0.5 * (uy + vx));
+		}
+		if (approximation == 2)
+		{
+			poi->strain.exx = (float)(ux + 0.5 * (ux * ux + vx * vx + wx * wx));
+			poi->strain.eyy = (float)(vy + 0.5 * (uy * uy + vy * vy + wy * wy));
+			poi->strain.exy = (float)(0.5 * (uy + vx + ux * uy + vx * vy + wx * wy));
+		}
+
+		//Two cameras see the surface and nothing under it. Not zero, which is a measurement.
+		const float unmeasured = std::numeric_limits<float>::quiet_NaN();
+		poi->strain.ezz = unmeasured;
+		poi->strain.eyz = unmeasured;
+		poi->strain.ezx = unmeasured;
 	}
 
 	void Strain::compute(std::vector<POI2DS>& poi_queue)

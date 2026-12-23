@@ -40,6 +40,13 @@ namespace opencorr
 	//farthest POI it used, in the coordinates the neighbors are searched in (for POI2DS,
 	//its 2D position in the reference view, in pixels). Where no fit was made it is left
 	//untouched, like the strain; after clear() it is 0, which no fit can produce.
+	//
+	//For POI2DS, a surface seen by two cameras, the strain is that OF THE SURFACE: exx, eyy
+	//and exy in the plane that touches it at the POI. Its x axis is the camera's x axis laid
+	//down on the surface and its y axis is square to that, so on a surface facing the camera
+	//they are the image's own. ezz, eyz and ezx are NaN, because nothing was measured across
+	//the surface. A POI without coordinates in space (see Stereovision::reconstruct()) gets
+	//no strain and takes no part in its neighbors'.
 	class Strain
 	{
 	private:
