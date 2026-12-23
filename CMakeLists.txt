@@ -54,6 +54,17 @@ if(OPENCORR_SANITIZE)
     add_link_options(-fsanitize=address,undefined)
 endif()
 
+# Optimized unless asked otherwise: CMake's own default is no optimization at
+# all, and the solvers run about seventy times slower that way. Instrumented
+# builds set their own level above, and a project that adds this one as a
+# subdirectory decides for itself.
+get_property(opencorr_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR
+   AND NOT opencorr_multi_config AND NOT CMAKE_BUILD_TYPE
+   AND NOT OPENCORR_COVERAGE AND NOT OPENCORR_SANITIZE)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
 add_library(opencorr STATIC ${OPENCORR_SOURCES} deps/hypercine/hypercine.cpp)
 
 # OpenCorr's headers use `#include <Eigen>` (the umbrella header with no
