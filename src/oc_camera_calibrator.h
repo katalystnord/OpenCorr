@@ -165,6 +165,10 @@ namespace opencorr
 		const std::vector<cv::Point2f>& rightPoints(int pair) const;
 		const std::vector<int>& pairGridIndices(int pair) const;
 
+		//of the pictures in the pairs; empty before the first
+		cv::Size leftImageSize() const { return left_image_size; }
+		cv::Size rightImageSize() const { return right_image_size; }
+
 		//run stereo calibration on all successfully-added pairs; fills left/right camera
 		//intrinsics (left_camera's extrinsics are left at the identity/origin -- the world
 		//origin is defined at the left camera, matching the convention right_extrinsics
