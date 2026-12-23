@@ -891,31 +891,44 @@ namespace opencorr
 
 		cv::Mat camera_matrix_l = cv::initCameraMatrix2D(object_points, left_points, left_image_size, 0);
 		cv::Mat camera_matrix_r = cv::initCameraMatrix2D(object_points, right_points, right_image_size, 0);
-		cv::Mat dist_l, dist_r, R, T, E, F, per_view;
+		cv::Mat dist_l = cv::Mat::zeros(1, 5, CV_64F), dist_r = dist_l.clone();
+
+		//The start: where the board is in each picture by itself, for cameras of about that
+		//focal length and no lens error, and the middle one of all the ways the pairs then say
+		//the cameras stand to each other. The rest of the way is ours.
+		//Not cv::stereoCalibrate(). It stops when its steps get small, which they do long before
+		//the end when the board was never tilted much: exact points gave a focal length of 2447
+		//to 2810 for a true 2400. And as a mere start it cost far more than all the rest, since
+		//each of its rounds hands one small matrix to a threaded OpenBLAS, which spreads it over
+		//every core.
 		std::vector<cv::Mat> turns, shifts;
-
-		//cv::stereoCalibrate() takes one image size for both cameras. It serves only its own
-		//first guess at them, which the flag below replaces by ours, so cameras of different
-		//sizes come out right (stereo_calibration_smoke_test.cpp has such a pair).
-
-		//CALIB_USE_INTRINSIC_GUESS: without it, cv::stereoCalibrate() silently DISCARDS
-		//camera_matrix_l/camera_matrix_r on input and derives its own initial guess for BOTH
-		//cameras internally from imageSize alone (confirmed empirically: with flags=0, seeding
-		//camera_matrix_l/r with garbage vs. with the correct initCameraMatrix2D() result above
-		//produces bit-identical output) -- silently throwing away the whole point of computing
-		//each camera's own per-image-size intrinsic guess just above. With this flag set, the
-		//already-correct per-camera guesses are used as the optimizer's actual starting point.
-		double rms = cv::stereoCalibrate(object_points, left_points, right_points,
-			camera_matrix_l, dist_l, camera_matrix_r, dist_r, left_image_size, R, T, E, F, turns, shifts, per_view,
-			cv::CALIB_USE_INTRINSIC_GUESS, cv::TermCriteria(cv::TermCriteria::COUNT + cv::TermCriteria::EPS, 100, 1e-6));
-
-		//cv::stereoCalibrate() stops when its steps get small, which they do long before the end
-		//when the board was never tilted much: exact points gave a focal length of 2447 to 2810
-		//for a true 2400. From here to the end is ours.
-		cv::Mat rvec;
-		cv::Rodrigues(R, rvec);
+		std::vector<double> ways[6];
+		for (size_t i = 0; i < object_points.size(); i++)
+		{
+			cv::Mat turn_l, shift_l, turn_r, shift_r, of_l, of_r, between;
+			cv::solvePnP(object_points[i], left_points[i], camera_matrix_l, cv::noArray(), turn_l, shift_l);
+			cv::solvePnP(object_points[i], right_points[i], camera_matrix_r, cv::noArray(), turn_r, shift_r);
+			turns.push_back(turn_l);
+			shifts.push_back(shift_l);
+			cv::Rodrigues(turn_l, of_l);
+			cv::Rodrigues(turn_r, of_r);
+			const cv::Mat turned = of_r * of_l.t();
+			cv::Rodrigues(turned, between);
+			const cv::Mat moved = shift_r - turned * shift_l;
+			for (int k = 0; k < 3; k++)
+			{
+				ways[k].push_back(between.at<double>(k));
+				ways[3 + k].push_back(moved.at<double>(k));
+			}
+		}
+		cv::Mat rvec(3, 1, CV_64F), T(3, 1, CV_64F), R, F;
+		for (int k = 0; k < 6; k++)
+		{
+			std::nth_element(ways[k].begin(), ways[k].begin() + ways[k].size() / 2, ways[k].end());
+			(k < 3 ? rvec : T).at<double>(k % 3) = ways[k][ways[k].size() / 2];
+		}
 		stereo_uncertainty = StereoUncertainty();
-		rms = refineStereo(object_points, left_points, right_points, camera_matrix_l, dist_l, camera_matrix_r, dist_r,
+		const double rms = refineStereo(object_points, left_points, right_points, camera_matrix_l, dist_l, camera_matrix_r, dist_r,
 			rvec, T, turns, shifts, stereo_uncertainty);
 		cv::Rodrigues(rvec, R);
 		const cv::Matx33d cross(0, -T.at<double>(2), T.at<double>(1), T.at<double>(2), 0, -T.at<double>(0), -T.at<double>(1), T.at<double>(0), 0);
