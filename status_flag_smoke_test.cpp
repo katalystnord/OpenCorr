@@ -121,6 +121,31 @@ int main()
 	cout << "  " << (singular_ok ? "PASS" : "FAIL") << ": singular Hessian rejected cleanly instead of silently inverted" << endl;
 	if (!singular_ok) failures++;
 
+	//--- check 2b: a subset with no texture at all ---
+	//A uniform image's gradients are not zero but one and the same rounding error, in x and
+	//in y alike, so every diagonal entry of the Hessian passes for observable and the matrix
+	//is singular to the last bit. Eigen's rcond() answers that with NaN, not with 0, and
+	//"rcond < threshold" let it through: the point was iterated on nothing and refused later
+	//as STATUS_NAN_IN_RESULT, which says the arithmetic failed and not that the surface has
+	//no texture. Found 2026-12-23 by comparing with a second implementation of the solver.
+	Image2D flat_ref(img_size, img_size);
+	flat_ref.cv_mat.setTo(cv::Scalar(128));
+	cv::cv2eigen(flat_ref.cv_mat, flat_ref.eg_mat);
+	POI2D poi_flat(Point2D(40.f, 40.f));
+	icgn_singular.setImages(flat_ref, dir_tar);
+	icgn_singular.prepare();
+	icgn_singular.compute(&poi_flat);
+	ICGN2D2 icgn_flat2(20, 20, 0.001f, 20, 1);
+	POI2D poi_flat2(Point2D(40.f, 40.f));
+	icgn_flat2.setImages(flat_ref, dir_tar);
+	icgn_flat2.prepare();
+	icgn_flat2.compute(&poi_flat2);
+	bool flat_ok = poi_flat.result.zncc == (float)STATUS_HESSIAN_SINGULAR
+		&& poi_flat2.result.zncc == (float)STATUS_HESSIAN_SINGULAR;
+	cout << "  " << (flat_ok ? "PASS" : "FAIL") << ": a subset with no texture is refused as such (zncc="
+		<< poi_flat.result.zncc << ", second order " << poi_flat2.result.zncc << ")" << endl;
+	if (!flat_ok) failures++;
+
 	//--- check 3: regression -- existing named codes still fire correctly ---
 	cout << endl << "=== Regression: existing sentinel behaviors after the magic-number refactor ===" << endl;
 	Image2D ref_img("examples/2d_dic/oht_cfrp_0.bmp");

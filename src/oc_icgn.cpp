@@ -127,7 +127,9 @@ namespace opencorr
 			//The decomposition holds a matrix of its own, so it is built on the
 			//unaligned type too rather than reintroducing the same hazard.
 			Eigen::PartialPivLU<UnalignedMatrix> lu(equilibrated);
-			if (lu.rcond() < 1.0e2f * std::numeric_limits<float>::epsilon())
+			//not "rcond < threshold": for an exactly singular matrix rcond() is NaN, which no
+			//comparison catches
+			if (!(lu.rcond() >= 1.0e2f * std::numeric_limits<float>::epsilon()))
 			{
 				return false;
 			}
