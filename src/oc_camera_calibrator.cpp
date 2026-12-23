@@ -18,7 +18,9 @@
  * conditions, and disclaimer.
  */
 
+#include <Eigen/Geometry>
 #include <algorithm>
+#include <limits>
 #include <cmath>
 #include <numeric>
 #include <set>
@@ -433,13 +435,32 @@ namespace opencorr
 
 	CameraCalibrator::~CameraCalibrator() {}
 
+	bool CameraCalibrator::refuse(const std::string& why)
+	{
+		last_problem = why;
+		std::cerr << "CameraCalibrator: " << why << std::endl;
+		return false;
+	}
+
+	const std::string& CameraCalibrator::lastProblem() const
+	{
+		return last_problem;
+	}
+
+	void CameraCalibrator::setSpacing(float spacing_x, float spacing_y)
+	{
+		for (int i = 0; i < (int)object_points_template.size(); i++)
+		{
+			object_points_template[i] = cv::Point3f(i % board_width * spacing_x, i / board_width * spacing_y, 0.f);
+		}
+	}
+
 	bool CameraCalibrator::loadAndCheckSize(const std::string& image_path, cv::Mat& img, cv::Size& size, bool& size_set)
 	{
 		img = cv::imread(image_path, cv::IMREAD_GRAYSCALE);
 		if (img.empty())
 		{
-			std::cerr << "CameraCalibrator: failed to load image: " << image_path << std::endl;
-			return false;
+			return refuse(std::string("failed to load image: ") + image_path);
 		}
 
 		if (!size_set)
@@ -449,8 +470,8 @@ namespace opencorr
 		}
 		else if (img.size() != size)
 		{
-			std::cerr << "CameraCalibrator: image size mismatch, excluding: " << image_path << std::endl;
-			return false;
+			return refuse("not the size of the others (" + std::to_string(img.cols) + " x " + std::to_string(img.rows)
+				+ " against " + std::to_string(size.width) + " x " + std::to_string(size.height) + "): " + image_path);
 		}
 
 		return true;
@@ -469,8 +490,7 @@ namespace opencorr
 
 		if (!found)
 		{
-			std::cerr << "CameraCalibrator: checkerboard not found, excluding: " << image_path << std::endl;
-			return false;
+			return refuse(std::string("checkerboard not found: ") + image_path);
 		}
 
 		cv::cornerSubPix(img, corners, cv::Size(11, 11), cv::Size(-1, -1),
@@ -492,16 +512,14 @@ namespace opencorr
 
 		if (dot_origin_to_x_marker <= 1 || dot_origin_to_y_marker <= 1)
 		{
-			std::cerr << "CameraCalibrator: num_fiducials_origin_to_x/y_marker must be > 1" << std::endl;
-			return false;
+			return refuse(std::string("num_fiducials_origin_to_x/y_marker must be > 1"));
 		}
 		const cv::Point origin_cell(dot_origin_x, dot_origin_y);
 		const cv::Point x_cell(dot_origin_x + dot_origin_to_x_marker - 1, dot_origin_y);
 		const cv::Point y_cell(dot_origin_x, dot_origin_y + dot_origin_to_y_marker - 1);
 		if (origin_cell.x < 0 || origin_cell.y < 0 || x_cell.x >= board_width || y_cell.y >= board_height)
 		{
-			std::cerr << "CameraCalibrator: a marker lies outside the board, check origin_x/y and num_fiducials_origin_to_x/y_marker" << std::endl;
-			return false;
+			return refuse(std::string("a marker lies outside the board, check origin_x/y and num_fiducials_origin_to_x/y_marker"));
 		}
 
 		cv::Mat smooth;
@@ -565,8 +583,7 @@ namespace opencorr
 		}
 		if (best.count == 0)
 		{
-			std::cerr << "CameraCalibrator: could not find all three rings of the board (each must be in the picture), excluding: " << image_path << std::endl;
-			return false;
+			return refuse(std::string("could not find all three rings of the board (each must be in the picture): ") + image_path);
 		}
 		std::vector<Dot> placed;
 		for (int index = 0; index < (int)best.dot.size(); index++)
@@ -583,9 +600,7 @@ namespace opencorr
 		//integer arithmetic: 0.7 has no exact binary form, and 25 * 0.7 truncates to 17
 		if ((int)dots_out.size() * 10 < board_width * board_height * 7)
 		{
-			std::cerr << "CameraCalibrator: not enough dots found (" << dots_out.size() << "/" << board_width * board_height
-				<< "), excluding: " << image_path << std::endl;
-			return false;
+			return refuse(std::string("not enough dots found (") + std::to_string(dots_out.size()) + "/" + std::to_string(board_width * board_height) + "): " + image_path);
 		}
 		return true;
 	}
@@ -603,6 +618,7 @@ namespace opencorr
 
 	bool CameraCalibrator::addImage(const std::string& image_path)
 	{
+		last_problem.clear();
 		std::vector<cv::Point2f> points;
 		std::vector<int> grid_indices;
 		bool found;
@@ -648,18 +664,22 @@ namespace opencorr
 
 	bool CameraCalibrator::addImagePair(const std::string& left_image_path, const std::string& right_image_path)
 	{
+		last_problem.clear();
 		std::vector<cv::Point2f> left_points, right_points;
 		std::vector<int> left_indices, right_indices;
 		bool left_found, right_found;
+		std::string left_problem;
 
 		if (target_type == CalibrationTargetType::DOT_TARGET)
 		{
 			left_found = detectDots(left_image_path, left_points, left_indices, left_image_size, left_image_size_set);
+			left_problem = last_problem;
 			right_found = detectDots(right_image_path, right_points, right_indices, right_image_size, right_image_size_set);
 		}
 		else
 		{
 			left_found = detectCorners(left_image_path, left_points, left_image_size, left_image_size_set);
+			left_problem = last_problem;
 			right_found = detectCorners(right_image_path, right_points, right_image_size, right_image_size_set);
 			if (left_found)
 			{
@@ -673,6 +693,10 @@ namespace opencorr
 		//to the calibration (assemble_intersection_object_points() keeps only common points)
 		if (!left_found || !right_found)
 		{
+			if (!left_found && !right_found)
+			{
+				last_problem = left_problem + "; " + last_problem;
+			}
 			return false;
 		}
 
@@ -709,16 +733,63 @@ namespace opencorr
 		//see the general dot-pass check's own comment (detectDots()) on why
 		if (common_indices.size() * 10 < object_points_template.size() * 7)
 		{
-			std::cerr << "CameraCalibrator: too few common points between left/right images (" << common_indices.size()
-				<< "/" << object_points_template.size() << "), excluding pair: "
-				<< left_image_path << " / " << right_image_path << std::endl;
-			return false;
+			return refuse(std::string("too few common points between left/right images (") + std::to_string(common_indices.size()) + "/" + std::to_string(object_points_template.size()) + "): " + left_image_path + " / " + right_image_path);
 		}
 
 		stereo_left_points.push_back(common_left);
 		stereo_right_points.push_back(common_right);
 		stereo_grid_indices.push_back(common_indices);
+		pair_used.push_back(1);
 		return true;
+	}
+
+	bool CameraCalibrator::addPairPoints(const std::vector<cv::Point2f>& left_points, const std::vector<cv::Point2f>& right_points,
+		const std::vector<int>& grid_indices, cv::Size left_size, cv::Size right_size)
+	{
+		last_problem.clear();
+		if (left_points.size() != grid_indices.size() || right_points.size() != grid_indices.size() || grid_indices.size() < 6)
+		{
+			return refuse("a pair needs the same points in both pictures, and at least 6");
+		}
+		for (int index : grid_indices)
+		{
+			if (index < 0 || index >= (int)object_points_template.size())
+			{
+				return refuse("a grid index lies outside the board");
+			}
+		}
+		if ((left_image_size_set && left_size != left_image_size) || (right_image_size_set && right_size != right_image_size))
+		{
+			return refuse("not the size of the others");
+		}
+		left_image_size = left_size;
+		right_image_size = right_size;
+		left_image_size_set = right_image_size_set = true;
+		stereo_left_points.push_back(left_points);
+		stereo_right_points.push_back(right_points);
+		stereo_grid_indices.push_back(grid_indices);
+		pair_used.push_back(1);
+		return true;
+	}
+
+	void CameraCalibrator::usePair(int pair, bool use)
+	{
+		pair_used.at(pair) = use ? 1 : 0;
+	}
+
+	const std::vector<cv::Point2f>& CameraCalibrator::leftPoints(int pair) const
+	{
+		return stereo_left_points.at(pair);
+	}
+
+	const std::vector<cv::Point2f>& CameraCalibrator::rightPoints(int pair) const
+	{
+		return stereo_right_points.at(pair);
+	}
+
+	const std::vector<int>& CameraCalibrator::pairGridIndices(int pair) const
+	{
+		return stereo_grid_indices.at(pair);
 	}
 
 	int CameraCalibrator::pairCount() const
@@ -796,7 +867,18 @@ namespace opencorr
 
 	float CameraCalibrator::calibrateStereo(Calibration& left_camera, Calibration& right_camera, CameraExtrinsics& right_extrinsics)
 	{
-		if (stereo_left_points.size() < 2)
+		std::vector<std::vector<cv::Point2f>> left_points, right_points;
+		std::vector<std::vector<cv::Point3f>> object_points;
+		for (size_t i = 0; i < stereo_left_points.size(); i++)
+		{
+			if (pair_used[i])
+			{
+				left_points.push_back(stereo_left_points[i]);
+				right_points.push_back(stereo_right_points[i]);
+				object_points.push_back(objectPointsFor(stereo_grid_indices[i]));
+			}
+		}
+		if (left_points.size() < 2)
 		{
 			//see calibrate()'s own comment -- the same "at least 2 views" floor applies here,
 			//for the same reason (a single pair can't separate intrinsics from extrinsics),
@@ -804,29 +886,17 @@ namespace opencorr
 			//top of that, which is equally underdetermined from a single pair
 			throw std::string("CameraCalibrator::calibrateStereo(): at least 2 successfully-detected image pairs are required "
 				"(a single pair cannot separate intrinsics from extrinsics); have "
-				+ std::to_string(stereo_left_points.size()));
+				+ std::to_string(left_points.size()));
 		}
 
-		std::vector<std::vector<cv::Point3f>> object_points;
-		object_points.reserve(stereo_left_points.size());
-		for (auto& indices : stereo_grid_indices)
-		{
-			object_points.push_back(objectPointsFor(indices));
-		}
+		cv::Mat camera_matrix_l = cv::initCameraMatrix2D(object_points, left_points, left_image_size, 0);
+		cv::Mat camera_matrix_r = cv::initCameraMatrix2D(object_points, right_points, right_image_size, 0);
+		cv::Mat dist_l, dist_r, R, T, E, F, per_view;
+		std::vector<cv::Mat> turns, shifts;
 
-		cv::Mat camera_matrix_l = cv::initCameraMatrix2D(object_points, stereo_left_points, left_image_size, 0);
-		cv::Mat camera_matrix_r = cv::initCameraMatrix2D(object_points, stereo_right_points, right_image_size, 0);
-		cv::Mat dist_l, dist_r, R, T, E, F;
-
-		//cv::stereoCalibrate() itself only accepts one combined imageSize (an OpenCV API
-		//limitation, not something this wrapper can route around) -- left_image_size is used,
-		//matching the "world origin at the left camera" convention already used throughout
-		//this class. For a genuinely mismatched-resolution rig this is an approximation.
-		if (left_image_size != right_image_size)
-		{
-			std::cerr << "CameraCalibrator: left/right image sizes differ (" << left_image_size << " vs "
-				<< right_image_size << "); cv::stereoCalibrate() only accepts one combined size, using left's" << std::endl;
-		}
+		//cv::stereoCalibrate() takes one image size for both cameras. It serves only its own
+		//first guess at them, which the flag below replaces by ours, so cameras of different
+		//sizes come out right (stereo_calibration_smoke_test.cpp has such a pair).
 
 		//CALIB_USE_INTRINSIC_GUESS: without it, cv::stereoCalibrate() silently DISCARDS
 		//camera_matrix_l/camera_matrix_r on input and derives its own initial guess for BOTH
@@ -835,9 +905,21 @@ namespace opencorr
 		//produces bit-identical output) -- silently throwing away the whole point of computing
 		//each camera's own per-image-size intrinsic guess just above. With this flag set, the
 		//already-correct per-camera guesses are used as the optimizer's actual starting point.
-		double rms = cv::stereoCalibrate(object_points, stereo_left_points, stereo_right_points,
-			camera_matrix_l, dist_l, camera_matrix_r, dist_r, left_image_size, R, T, E, F,
-			cv::CALIB_USE_INTRINSIC_GUESS, cv::TermCriteria(cv::TermCriteria::COUNT + cv::TermCriteria::EPS, 1000, 1e-7));
+		double rms = cv::stereoCalibrate(object_points, left_points, right_points,
+			camera_matrix_l, dist_l, camera_matrix_r, dist_r, left_image_size, R, T, E, F, turns, shifts, per_view,
+			cv::CALIB_USE_INTRINSIC_GUESS, cv::TermCriteria(cv::TermCriteria::COUNT + cv::TermCriteria::EPS, 100, 1e-6));
+
+		//cv::stereoCalibrate() stops when its steps get small, which they do long before the end
+		//when the board was never tilted much: exact points gave a focal length of 2447 to 2810
+		//for a true 2400. From here to the end is ours.
+		cv::Mat rvec;
+		cv::Rodrigues(R, rvec);
+		stereo_uncertainty = StereoUncertainty();
+		rms = refineStereo(object_points, left_points, right_points, camera_matrix_l, dist_l, camera_matrix_r, dist_r,
+			rvec, T, turns, shifts, stereo_uncertainty);
+		cv::Rodrigues(rvec, R);
+		const cv::Matx33d cross(0, -T.at<double>(2), T.at<double>(1), T.at<double>(2), 0, -T.at<double>(0), -T.at<double>(1), T.at<double>(0), 0);
+		F = camera_matrix_r.inv().t() * cv::Mat(cross) * R * camera_matrix_l.inv();
 
 		left_camera.clear();
 		fillIntrinsics(camera_matrix_l, dist_l, left_camera.intrinsics);
@@ -847,8 +929,6 @@ namespace opencorr
 		right_camera.clear();
 		fillIntrinsics(camera_matrix_r, dist_r, right_camera.intrinsics);
 
-		cv::Mat rvec;
-		cv::Rodrigues(R, rvec);
 		right_extrinsics.rx = (float)rvec.at<double>(0);
 		right_extrinsics.ry = (float)rvec.at<double>(1);
 		right_extrinsics.rz = (float)rvec.at<double>(2);
@@ -894,7 +974,347 @@ namespace opencorr
 			epipolar_residuals.push_back((float)(pair_error / npt));
 		}
 
+		comparePairs(camera_matrix_l, dist_l, camera_matrix_r, dist_r, rvec, T, turns, shifts);
+
 		return (float)rms;
+	}
+
+	void CameraCalibrator::comparePairs(const cv::Mat& matrix_l, const cv::Mat& dist_l, const cv::Mat& matrix_r, const cv::Mat& dist_r,
+		const cv::Mat& turn_between, const cv::Mat& shift_between, const std::vector<cv::Mat>& turns, const std::vector<cv::Mat>& shifts)
+	{
+		cv::Mat between;
+		cv::Rodrigues(turn_between, between);
+		cv::Mat view_l = cv::Mat::eye(3, 4, CV_64F), view_r(3, 4, CV_64F);
+		between.copyTo(view_r.colRange(0, 3));
+		shift_between.copyTo(view_r.col(3));
+
+		pair_results.assign(stereo_left_points.size(), PairResult());
+		size_t solved = 0;
+		for (size_t i = 0; i < stereo_left_points.size(); i++)
+		{
+			PairResult& result = pair_results[i];
+			const std::vector<cv::Point3f> board = objectPointsFor(stereo_grid_indices[i]);
+			const std::vector<cv::Point2f>& left = stereo_left_points[i];
+			const std::vector<cv::Point2f>& right = stereo_right_points[i];
+			result.used = pair_used[i] != 0;
+			result.points = (int)board.size();
+
+			//a pair the calculation used has its place from there, one left out is placed
+			//by its left picture alone
+			cv::Mat turn, shift;
+			if (result.used)
+			{
+				turn = turns[solved];
+				shift = shifts[solved];
+				solved++;
+			}
+			else
+			{
+				cv::solvePnP(board, left, matrix_l, dist_l, turn, shift);
+			}
+			result.turn = cv::Vec3d(turn.reshape(1, 3));
+			result.shift = cv::Vec3d(shift.reshape(1, 3));
+
+			cv::Mat turn_r, shift_r;
+			cv::composeRT(turn, shift, turn_between, shift_between, turn_r, shift_r);
+			std::vector<cv::Point2f> expected_l, expected_r;
+			cv::projectPoints(board, turn, shift, matrix_l, dist_l, expected_l);
+			cv::projectPoints(board, turn_r, shift_r, matrix_r, dist_r, expected_r);
+			const double n = (double)board.size();
+			result.left_error = (float)(cv::norm(left, expected_l, cv::NORM_L2) / std::sqrt(n));
+			result.right_error = (float)(cv::norm(right, expected_r, cv::NORM_L2) / std::sqrt(n));
+
+			//the board as the two cameras measure it, laid over the board as it is
+			std::vector<cv::Point2d> rays_l, rays_r;
+			cv::undistortPoints(std::vector<cv::Point2d>(left.begin(), left.end()), rays_l, matrix_l, dist_l);
+			cv::undistortPoints(std::vector<cv::Point2d>(right.begin(), right.end()), rays_r, matrix_r, dist_r);
+			cv::Mat measured;
+			cv::triangulatePoints(view_l, view_r, rays_l, rays_r, measured);
+			Eigen::Matrix3Xd is(3, board.size()), seen(3, board.size());
+			for (int k = 0; k < (int)board.size(); k++)
+			{
+				is.col(k) << board[k].x, board[k].y, board[k].z;
+				const double w = measured.at<double>(3, k);
+				seen.col(k) << measured.at<double>(0, k) / w, measured.at<double>(1, k) / w, measured.at<double>(2, k) / w;
+			}
+			const Eigen::Matrix4d with_scale = Eigen::umeyama(is, seen, true);
+			result.board_scale = (float)with_scale.block<3, 1>(0, 0).norm();
+			const Eigen::Matrix4d rigid = Eigen::umeyama(is, seen, false);
+			const Eigen::Matrix3Xd off = seen - ((rigid.block<3, 3>(0, 0) * is).colwise() + rigid.block<3, 1>(0, 3));
+			result.board_error = (float)(off.norm() / std::sqrt(n));
+		}
+	}
+
+	double CameraCalibrator::refineStereo(const std::vector<std::vector<cv::Point3f>>& object_points,
+		const std::vector<std::vector<cv::Point2f>>& left_points, const std::vector<std::vector<cv::Point2f>>& right_points,
+		cv::Mat& matrix_l, cv::Mat& dist_l, cv::Mat& matrix_r, cv::Mat& dist_r,
+		cv::Mat& turn_between, cv::Mat& shift_between, std::vector<cv::Mat>& turns, std::vector<cv::Mat>& shifts, StereoUncertainty& uncertainty)
+	{
+		//Levenberg-Marquardt on every number at once. What is wanted is 9 numbers for each
+		//camera (fx fy cx cy k1 k2 p1 p2 k3) and 6 between them; each photograph adds 6 for
+		//where the board was, which are eliminated as they come (Schur complement), so the
+		//matrix to solve stays 24 x 24 however many photographs there are.
+		typedef Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor> Rows;
+		const int shared = 24;
+		const size_t views = object_points.size();
+
+		struct State
+		{
+			Eigen::VectorXd cameras; //left 9, right 9, turn 3, shift 3
+			std::vector<Eigen::VectorXd> places; //turn 3, shift 3 of the board in each photograph
+		};
+		struct Equations
+		{
+			double misfit = 0.0;
+			Eigen::MatrixXd normal; //of the cameras alone
+			Eigen::VectorXd slope;
+			std::vector<Eigen::MatrixXd> place, cross;
+			std::vector<Eigen::VectorXd> place_slope;
+		};
+		const auto vec3 = [](const Eigen::VectorXd& v, int from) { return cv::Mat(cv::Vec3d(v(from), v(from + 1), v(from + 2))).clone(); };
+		const auto matrixOf = [](const Eigen::VectorXd& v, int from)
+		{
+			return cv::Mat(cv::Matx33d(v(from), 0, v(from + 2), 0, v(from + 1), v(from + 3), 0, 0, 1)).clone();
+		};
+		const auto lensOf = [](const Eigen::VectorXd& v, int from)
+		{
+			return cv::Mat(cv::Matx<double, 1, 5>(v(from + 4), v(from + 5), v(from + 6), v(from + 7), v(from + 8))).clone();
+		};
+
+		std::vector<std::vector<cv::Point3d>> board;
+		long measured = 0;
+		for (const auto& points : object_points)
+		{
+			board.emplace_back(points.begin(), points.end());
+			measured += 4 * (long)points.size();
+		}
+
+		const auto equationsAt = [&](const State& at)
+		{
+			Equations e;
+			e.normal = Eigen::MatrixXd::Zero(shared, shared);
+			e.slope = Eigen::VectorXd::Zero(shared);
+			const cv::Mat kl = matrixOf(at.cameras, 0), dl = lensOf(at.cameras, 0), kr = matrixOf(at.cameras, 9), dr = lensOf(at.cameras, 9);
+			const cv::Mat turn = vec3(at.cameras, 18), shift = vec3(at.cameras, 21);
+			for (size_t i = 0; i < views; i++)
+			{
+				const int n = (int)board[i].size();
+				const cv::Mat turn_l = vec3(at.places[i], 0), shift_l = vec3(at.places[i], 3);
+				cv::Mat turn_r, shift_r, dr_dr1, dr_dt1, dr_dr2, dr_dt2, dt_dr1, dt_dt1, dt_dr2, dt_dt2;
+				cv::composeRT(turn_l, shift_l, turn, shift, turn_r, shift_r,
+					dr_dr1, dr_dt1, dr_dr2, dr_dt2, dt_dr1, dt_dt1, dt_dr2, dt_dt2);
+				std::vector<cv::Point2d> expected_l, expected_r;
+				cv::Mat jac_l, jac_r;
+				cv::projectPoints(board[i], turn_l, shift_l, kl, dl, expected_l, jac_l);
+				cv::projectPoints(board[i], turn_r, shift_r, kr, dr, expected_r, jac_r);
+				Eigen::VectorXd off(4 * n);
+				for (int k = 0; k < n; k++)
+				{
+					off(2 * k) = left_points[i][k].x - expected_l[k].x;
+					off(2 * k + 1) = left_points[i][k].y - expected_l[k].y;
+					off(2 * n + 2 * k) = right_points[i][k].x - expected_r[k].x;
+					off(2 * n + 2 * k + 1) = right_points[i][k].y - expected_r[k].y;
+				}
+				e.misfit += off.squaredNorm();
+
+				//columns of projectPoints: turn 3, shift 3, f 2, c 2, lens 5
+				const auto view = [](const cv::Mat& m) { return Eigen::Map<const Rows>(m.ptr<double>(), m.rows, m.cols); };
+				const Rows left = Rows(view(jac_l)).leftCols(15), right = Rows(view(jac_r)).leftCols(15);
+				const Rows turning = right.leftCols(3), shifting = right.middleCols(3, 3);
+				Eigen::MatrixXd of_cameras = Eigen::MatrixXd::Zero(4 * n, shared), of_place(4 * n, 6);
+				of_cameras.block(0, 0, 2 * n, 9) = left.rightCols(9);
+				of_cameras.block(2 * n, 9, 2 * n, 9) = right.rightCols(9);
+				of_cameras.block(2 * n, 18, 2 * n, 3) = turning * view(dr_dr2) + shifting * view(dt_dr2);
+				of_cameras.block(2 * n, 21, 2 * n, 3) = turning * view(dr_dt2) + shifting * view(dt_dt2);
+				of_place.topRows(2 * n) = left.leftCols(6);
+				of_place.block(2 * n, 0, 2 * n, 3) = turning * view(dr_dr1) + shifting * view(dt_dr1);
+				of_place.block(2 * n, 3, 2 * n, 3) = turning * view(dr_dt1) + shifting * view(dt_dt1);
+
+				e.normal += of_cameras.transpose() * of_cameras;
+				e.slope += of_cameras.transpose() * off;
+				e.cross.push_back(of_cameras.transpose() * of_place);
+				e.place.push_back(of_place.transpose() * of_place);
+				e.place_slope.push_back(of_place.transpose() * off);
+			}
+			return e;
+		};
+
+		//the matrix of the cameras alone, scaled to ones on the diagonal, since fx is
+		//thousands and k3 a fraction; damping 0 gives the one the covariance comes from
+		const auto reduced = [&](const Equations& e, double damping, Eigen::VectorXd& slope, Eigen::VectorXd& size)
+		{
+			Eigen::MatrixXd normal = e.normal;
+			normal.diagonal() *= 1.0 + damping;
+			slope = e.slope;
+			for (size_t i = 0; i < views; i++)
+			{
+				Eigen::MatrixXd place = e.place[i];
+				place.diagonal() *= 1.0 + damping;
+				const Eigen::LDLT<Eigen::MatrixXd> solver(place);
+				normal -= e.cross[i] * solver.solve(e.cross[i].transpose());
+				slope -= e.cross[i] * solver.solve(e.place_slope[i]);
+			}
+			size = normal.diagonal().cwiseMax(1e-300).cwiseSqrt();
+			return Eigen::MatrixXd(size.cwiseInverse().asDiagonal() * normal * size.cwiseInverse().asDiagonal());
+		};
+
+		State now;
+		now.cameras.resize(shared);
+		int first = 0;
+		for (const auto& camera : { std::make_pair(matrix_l, dist_l), std::make_pair(matrix_r, dist_r) })
+		{
+			now.cameras(first) = camera.first.at<double>(0, 0);
+			now.cameras(first + 1) = camera.first.at<double>(1, 1);
+			now.cameras(first + 2) = camera.first.at<double>(0, 2);
+			now.cameras(first + 3) = camera.first.at<double>(1, 2);
+			for (int k = 0; k < 5; k++)
+			{
+				now.cameras(first + 4 + k) = camera.second.ptr<double>()[k];
+			}
+			first += 9;
+		}
+		for (int k = 0; k < 3; k++)
+		{
+			now.cameras(18 + k) = turn_between.ptr<double>()[k];
+			now.cameras(21 + k) = shift_between.ptr<double>()[k];
+		}
+		for (size_t i = 0; i < views; i++)
+		{
+			const cv::Vec3d turn(turns[i].reshape(1, 3)), shift(shifts[i].reshape(1, 3));
+			Eigen::VectorXd place(6);
+			place << turn[0], turn[1], turn[2], shift[0], shift[1], shift[2];
+			now.places.push_back(place);
+		}
+
+		Equations equations = equationsAt(now);
+		const double freedom = (double)measured - shared - 6.0 * views;
+		double damping = 1e-3;
+		//one step from where the equations were set up; the cameras' own numbers can be held
+		const auto stepFrom = [&](const State& from, const Equations& e, bool hold_cameras)
+		{
+			Eigen::VectorXd slope, size, step = Eigen::VectorXd::Zero(shared);
+			const Eigen::MatrixXd even = reduced(e, hold_cameras ? 1e-9 : damping, slope, size);
+			const int held = hold_cameras ? 18 : 0, free = shared - held;
+			step.tail(free) = Eigen::MatrixXd(even.bottomRightCorner(free, free)).ldlt()
+				.solve(Eigen::VectorXd(slope.cwiseQuotient(size).tail(free))).cwiseQuotient(size.tail(free));
+			State next = from;
+			next.cameras += step;
+			for (size_t i = 0; i < views; i++)
+			{
+				Eigen::MatrixXd place = e.place[i];
+				place.diagonal() *= 1.0 + (hold_cameras ? 1e-9 : damping);
+				next.places[i] += place.ldlt().solve(e.place_slope[i] - e.cross[i].transpose() * step);
+			}
+			return next;
+		};
+
+		//A focal length, the distances and the turn between the cameras can change together and
+		//leave the pictures almost the same, the more so the flatter the board is held. That
+		//valley is curved, and a straight step along it climbs its wall. So after each step the
+		//positions are given a few steps of their own to come back down to the floor, and only
+		//then is it asked whether the step was a gain.
+		bool arrived = false, cut_short = false;
+		for (int round = 0; round < 300 && damping < 1e12; round++)
+		{
+			//Arrived when the whole way that is left is under a hundredth of the uncertainty
+			//of the numbers themselves. Neither a small step nor a small gain says so: in the
+			//valley of a board held flat both are small a long way from the end.
+			{
+				Eigen::VectorXd slope, size;
+				const Eigen::MatrixXd even = reduced(equations, 0.0, slope, size);
+				const Eigen::VectorXd scaled = slope.cwiseQuotient(size);
+				const double left_to_gain = scaled.dot(even.ldlt().solve(scaled));
+				arrived = left_to_gain >= 0.0 && left_to_gain <= 1e-4 * equations.misfit / std::max(1.0, freedom) + 1e-16 * measured;
+				if (arrived)
+				{
+					break;
+				}
+			}
+			State next = stepFrom(now, equations, false);
+			Equations there = equationsAt(next);
+			for (int settle = 0; settle < 6; settle++)
+			{
+				const State lower = stepFrom(next, there, true);
+				const Equations below = equationsAt(lower);
+				if (!(below.misfit < there.misfit))
+				{
+					break;
+				}
+				const bool settled = there.misfit - below.misfit < 1e-6 * below.misfit;
+				next = lower;
+				there = below;
+				if (settled)
+				{
+					break;
+				}
+			}
+			if (!(there.misfit <= equations.misfit)) //also for a step that led to no number at all
+			{
+				damping *= 10.0;
+				cut_short = true;
+				continue;
+			}
+			now = next;
+			equations = there;
+			damping = std::max(1e-12, damping * (cut_short ? 0.3 : 0.01));
+			cut_short = false;
+		}
+
+		matrix_l = matrixOf(now.cameras, 0);
+		dist_l = lensOf(now.cameras, 0);
+		matrix_r = matrixOf(now.cameras, 9);
+		dist_r = lensOf(now.cameras, 9);
+		turn_between = vec3(now.cameras, 18);
+		shift_between = vec3(now.cameras, 21);
+		for (size_t i = 0; i < views; i++)
+		{
+			turns[i] = vec3(now.places[i], 0);
+			shifts[i] = vec3(now.places[i], 3);
+		}
+
+		//the ordinary covariance of a least-squares fit: the misfit's variance times the inverse
+		Eigen::VectorXd slope, size;
+		const Eigen::MatrixXd even = reduced(equations, 0.0, slope, size);
+		const Eigen::VectorXd variance = even.ldlt().solve(Eigen::MatrixXd::Identity(shared, shared)).diagonal();
+		const auto deviation = [&](int k)
+		{
+			//what the photographs do not determine has no finite uncertainty, and neither has a
+			//fit that was still on its way: a board held within a degree of flat every time
+			return arrived && freedom > 0.0 && variance(k) > 0.0 ? (float)(std::sqrt(equations.misfit / freedom * variance(k)) / size(k))
+				: std::numeric_limits<float>::infinity();
+		};
+		first = 0;
+		for (CameraIntrinsics* camera : { &uncertainty.left, &uncertainty.right })
+		{
+			camera->fx = deviation(first);
+			camera->fy = deviation(first + 1);
+			camera->cx = deviation(first + 2);
+			camera->cy = deviation(first + 3);
+			camera->k1 = deviation(first + 4);
+			camera->k2 = deviation(first + 5);
+			camera->p1 = deviation(first + 6);
+			camera->p2 = deviation(first + 7);
+			camera->k3 = deviation(first + 8);
+			first += 9;
+		}
+		CameraExtrinsics& between = uncertainty.right_extrinsics;
+		between.rx = deviation(18);
+		between.ry = deviation(19);
+		between.rz = deviation(20);
+		between.tx = deviation(21);
+		between.ty = deviation(22);
+		between.tz = deviation(23);
+		return std::sqrt(equations.misfit / (measured / 2)); //rms distance per point and picture, as cv::stereoCalibrate()
+	}
+
+	const PairResult& CameraCalibrator::pairResult(int pair) const
+	{
+		return pair_results.at(pair);
+	}
+
+	const StereoUncertainty& CameraCalibrator::uncertainty() const
+	{
+		return stereo_uncertainty;
 	}
 
 	const std::vector<float>& CameraCalibrator::epipolarResiduals() const

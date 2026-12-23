@@ -80,6 +80,28 @@ namespace opencorr
 		DOT_TARGET //black dots on white background, 3 donut markers mark origin/x-axis/y-axis
 	};
 
+	//One photographed pair against a stereo calibration, whether the calibration used it or not.
+	//For a pair left out this is a check the calculation could not have fitted itself to.
+	struct PairResult
+	{
+		bool used = true;
+		int points = 0; //dots or corners found in both pictures
+		float left_error = 0.f, right_error = 0.f; //rms distance, in px, from where the calibration puts them
+		cv::Vec3d turn, shift; //of the board against the left camera (Rodrigues vector, translation)
+		float board_scale = 0.f; //size of the board as measured by the two cameras, over its true size
+		float board_error = 0.f; //rms distance of its points from where they are on the board, in the board's unit
+	};
+
+	//One standard deviation of every number of a stereo calibration, from how well the
+	//photographs determine it and how far they disagree. Of what the photographs cannot show
+	//it says nothing: a board that is bent or of another size than stated. Infinite where the
+	//photographs do not determine a number at all.
+	struct StereoUncertainty
+	{
+		CameraIntrinsics left{}, right{};
+		CameraExtrinsics right_extrinsics{};
+	};
+
 	class CameraCalibrator
 	{
 	public:
@@ -94,6 +116,13 @@ namespace opencorr
 			int origin_x, int origin_y, int num_fiducials_origin_to_x_marker, int num_fiducials_origin_to_y_marker);
 
 		~CameraCalibrator();
+
+		//for a board that came out larger or smaller than drawn, and not by the same amount
+		//in both directions, as printers do. Counts for everything calculated from here on.
+		void setSpacing(float spacing_x, float spacing_y);
+
+		//why the last image or pair was not added; empty when it was
+		const std::string& lastProblem() const;
 
 		//detect the calibration target in a single image; returns true on success.
 		//failed images are simply not added (not counted as an error) -- mirrors
@@ -122,6 +151,20 @@ namespace opencorr
 		bool addImagePair(const std::string& left_image_path, const std::string& right_image_path);
 		int pairCount() const;
 
+		//a pair whose points were found some other way: the same points, in the same order, in
+		//both pictures, with their grid indices (= row*board_width + col)
+		bool addPairPoints(const std::vector<cv::Point2f>& left_points, const std::vector<cv::Point2f>& right_points,
+			const std::vector<int>& grid_indices, cv::Size left_size, cv::Size right_size);
+
+		//leaves a pair out of the next calibration, or takes it back in. It is still reported
+		//on by pairResult(), which is how a calibration is checked.
+		void usePair(int pair, bool use);
+
+		//what was found in both pictures of an added pair, all three in the same order
+		const std::vector<cv::Point2f>& leftPoints(int pair) const;
+		const std::vector<cv::Point2f>& rightPoints(int pair) const;
+		const std::vector<int>& pairGridIndices(int pair) const;
+
 		//run stereo calibration on all successfully-added pairs; fills left/right camera
 		//intrinsics (left_camera's extrinsics are left at the identity/origin -- the world
 		//origin is defined at the left camera, matching the convention right_extrinsics
@@ -134,6 +177,10 @@ namespace opencorr
 		//average |m2^T F m1| over that pair's corner correspondences -- only populated
 		//after calibrateStereo() has been called
 		const std::vector<float>& epipolarResiduals() const;
+
+		//both after calibrateStereo()
+		const PairResult& pairResult(int pair) const;
+		const StereoUncertainty& uncertainty() const;
 
 	private:
 		CalibrationTargetType target_type = CalibrationTargetType::CHECKER_BOARD;
@@ -166,7 +213,15 @@ namespace opencorr
 		std::vector<std::vector<cv::Point2f>> stereo_right_points;
 		std::vector<std::vector<int>> stereo_grid_indices;
 
+		std::vector<char> pair_used;
+
 		std::vector<float> epipolar_residuals;
+		std::vector<PairResult> pair_results;
+		StereoUncertainty stereo_uncertainty;
+		std::string last_problem;
+
+		//keeps the reason, prints it as this class always has, and returns false
+		bool refuse(const std::string& why);
 
 		//size/size_set: the caller's own per-context size state (mono/left/right above),
 		//passed by reference so this can check/update whichever one applies
@@ -180,6 +235,17 @@ namespace opencorr
 
 		//loads image_path (grayscale) and checks/sets size; shared by detectCorners/detectDots
 		bool loadAndCheckSize(const std::string& image_path, cv::Mat& img, cv::Size& size, bool& size_set);
+
+		//fills pair_results, for the pairs left out as well
+		void comparePairs(const cv::Mat& matrix_l, const cv::Mat& dist_l, const cv::Mat& matrix_r, const cv::Mat& dist_r,
+			const cv::Mat& turn_between, const cv::Mat& shift_between, const std::vector<cv::Mat>& turns, const std::vector<cv::Mat>& shifts);
+
+		//takes a stereo calibration to the best fit there is, and says how well it is determined;
+		//returns the rms error
+		static double refineStereo(const std::vector<std::vector<cv::Point3f>>& object_points,
+			const std::vector<std::vector<cv::Point2f>>& left_points, const std::vector<std::vector<cv::Point2f>>& right_points,
+			cv::Mat& matrix_l, cv::Mat& dist_l, cv::Mat& matrix_r, cv::Mat& dist_r,
+			cv::Mat& turn_between, cv::Mat& shift_between, std::vector<cv::Mat>& turns, std::vector<cv::Mat>& shifts, StereoUncertainty& uncertainty);
 
 		static void fillIntrinsics(const cv::Mat& camera_matrix, const cv::Mat& dist_coeffs, CameraIntrinsics& intrinsics);
 
