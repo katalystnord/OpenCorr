@@ -34,10 +34,10 @@ namespace opencorr
 	//-- looping over a sequence of frames remains the caller's job, same as
 	//the existing convention for ordinary image files.
 	//
-	//16-bit source cines are normalized to an 8-bit intensity range during
-	//decode (hypercine's TO_8_BIT conversion mode), matching Image2D's
-	//existing 8-bit grayscale convention (Image2D loads every format via
-	//cv::IMREAD_GRAYSCALE); 8-bit sources pass through unchanged. hypercine
+	//16-bit source cines are scaled to a range of 0 to 255 during decode
+	//(hypercine's TO_8_BIT conversion mode). What is correlated (eg_mat) keeps
+	//the fractions, so no level the camera recorded is lost; cv_mat is rounded.
+	//8-bit sources pass through unchanged. hypercine
 	//also handles the 16-bit format's upside-down row storage internally,
 	//so frames come out right-side-up.
 	//

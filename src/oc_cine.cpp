@@ -85,7 +85,8 @@ namespace opencorr
 		//regardless of which one is actually configured.
 		cv::Mat frame_mat(h, w, OPENCV_DATA_TYPE, frame_data.data());
 		frame_mat.convertTo(image.cv_mat, CV_8U);
-		cv::cv2eigen(image.cv_mat, image.eg_mat);
+		//unrounded: a 10 or 12-bit camera records several levels to each of these 256
+		cv::cv2eigen(frame_mat, image.eg_mat);
 		image.file_path = hc->file_name() + "#" + std::to_string(frame_id);
 
 		return image;

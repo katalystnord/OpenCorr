@@ -457,7 +457,7 @@ namespace opencorr
 
 	bool CameraCalibrator::loadAndCheckSize(const std::string& image_path, cv::Mat& img, cv::Size& size, bool& size_set)
 	{
-		img = cv::imread(image_path, cv::IMREAD_GRAYSCALE);
+		img = to8Bits(readStored(image_path));
 		if (img.empty())
 		{
 			return refuse(std::string("failed to load image: ") + image_path);

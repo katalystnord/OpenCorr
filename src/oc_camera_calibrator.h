@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "oc_calibration.h"
+#include "oc_image.h"
 
 namespace opencorr
 {

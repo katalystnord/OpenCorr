@@ -25,6 +25,17 @@
 
 namespace opencorr
 {
+	//⚑ An image file as it is stored: one channel, at the file's own depth, and with an
+	//orientation tag NOT obeyed. OpenCV on its own cuts 16 bits down to 8, which leaves 12
+	//bits of camera data some 14 levels, and turns the picture by a tag in which the
+	//camera only guesses how it was held. Empty if the file cannot be read.
+	cv::Mat readStored(const std::string& file_path, int flags = cv::IMREAD_GRAYSCALE | cv::IMREAD_ANYDEPTH);
+
+	//an image as 8 bits, for what takes no more (SIFT, the board detectors, a screen):
+	//8-bit images as they are, others stretched so that all but the darkest and lightest
+	//thousandth of the pixels fill the range. Never what is correlated.
+	cv::Mat to8Bits(const cv::Mat& image);
+
 	class Image2D
 	{
 	public:
@@ -33,8 +44,8 @@ namespace opencorr
 
 		std::string file_path;
 
-		cv::Mat cv_mat;
-		Eigen::MatrixXf eg_mat;
+		cv::Mat cv_mat; //8 bits, to8Bits(): what features are found in
+		Eigen::MatrixXf eg_mat; //the file's own values: what is correlated
 
 		Image2D(int width, int height);
 		Image2D(std::string file_path);

@@ -42,7 +42,11 @@ namespace opencorr
 		//two representations in sync inside load() -- re-deriving eg_mat here rather than
 		//trusting the caller removes that precondition entirely (see the class-level comment
 		//in oc_speckle_quality.h for why this matters)
-		cv::cv2eigen(image.cv_mat, image.eg_mat);
+		//
+		//Into an image of its own: image.eg_mat may hold more than the 8 bits of cv_mat, and
+		//is what gets correlated. On 8 bits the map also reads alike whatever the file's depth.
+		Image2D gray(image.width, image.height);
+		cv::cv2eigen(image.cv_mat, gray.eg_mat);
 
 		int height = image.height;
 		int width = image.width;
@@ -62,7 +66,7 @@ namespace opencorr
 			return;
 		}
 
-		Gradient2D4 gradient(image);
+		Gradient2D4 gradient(gray);
 		gradient.getGradientX();
 		gradient.getGradientY();
 
