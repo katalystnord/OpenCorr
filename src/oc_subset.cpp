@@ -59,6 +59,12 @@ namespace opencorr
 		return sqrt(subset_sum);
 	}
 
+	bool subsetFits(const Point2D& center, int radius_x, int radius_y, int width, int height)
+	{
+		return center.x - radius_x >= 0 && center.y - radius_y >= 0
+			&& center.x + radius_x <= width - 1 && center.y + radius_y <= height - 1;
+	}
+
 	int Subset2D::fillWeight(const ValidPixelMask2D& mask)
 	{
 		valid_count = mask.fillWeight((int)center.x, (int)center.y, radius_x, radius_y, weight);

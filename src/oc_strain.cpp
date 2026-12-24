@@ -17,6 +17,7 @@
 #include <limits>
 #include <omp.h>
 
+#include "oc_local_fit.h"
 #include "oc_strain.h"
 
 namespace opencorr
@@ -131,13 +132,13 @@ namespace opencorr
 
 	void Strain::prepare(std::vector<POI2D>& poi_queue)
 	{
-#pragma omp parallel for
-		for (int i = 0; i < thread_number; i++)
+		//one tree, which every thread reads through a searcher of its own
+		instance_pool[0]->clear();
+		instance_pool[0]->assignPoints(poi_queue);
+		instance_pool[0]->constructKdTree();
+		for (int i = 1; i < thread_number; i++)
 		{
-			instance_pool[i]->clear();
-
-			instance_pool[i]->assignPoints(poi_queue);
-			instance_pool[i]->constructKdTree();
+			instance_pool[i]->shareTreeFrom(*instance_pool[0]);
 		}
 	}
 
@@ -153,25 +154,25 @@ namespace opencorr
 			pt_queue[i].y = poi_queue[i].y;
 		}
 
-#pragma omp parallel for
-		for (int i = 0; i < thread_number; i++)
+		//one tree, which every thread reads through a searcher of its own
+		instance_pool[0]->clear();
+		instance_pool[0]->assignPoints(pt_queue);
+		instance_pool[0]->constructKdTree();
+		for (int i = 1; i < thread_number; i++)
 		{
-			instance_pool[i]->clear();
-
-			instance_pool[i]->assignPoints(pt_queue);
-			instance_pool[i]->constructKdTree();
+			instance_pool[i]->shareTreeFrom(*instance_pool[0]);
 		}
 	}
 
 	void Strain::prepare(std::vector<POI3D>& poi_queue)
 	{
-#pragma omp parallel for
-		for (int i = 0; i < thread_number; i++)
+		//one tree, which every thread reads through a searcher of its own
+		instance_pool[0]->clear();
+		instance_pool[0]->assignPoints(poi_queue);
+		instance_pool[0]->constructKdTree();
+		for (int i = 1; i < thread_number; i++)
 		{
-			instance_pool[i]->clear();
-
-			instance_pool[i]->assignPoints(poi_queue);
-			instance_pool[i]->constructKdTree();
+			instance_pool[i]->shareTreeFrom(*instance_pool[0]);
 		}
 	}
 
@@ -183,80 +184,22 @@ namespace opencorr
 		//3D point for approximation of nearest neighbors
 		Point3D current_point(poi->x, poi->y, 0.f);
 
-		//POI queue for displacment field fitting
+		//the points of the subregion that correlated well enough to fit
 		std::vector<POI2D> pois_fit;
-
-		//search the neighbor POIs in a subregion of given radius
-		std::vector<nanoflann::ResultItem<uint32_t, float>> current_matches;
-		int neighbor_num = neighbor_search->radiusSearch(current_point, subregion_radius, current_matches);
-		if (neighbor_num >= neighbor_number_min)
+		for (const uint32_t i : neighbor_search->around(current_point, subregion_radius, neighbor_number_min))
 		{
-			for (int i = 0; i < neighbor_num; i++)
+			if (poi_queue[i].result.zncc >= zncc_threshold)
 			{
-				if (poi_queue[current_matches[i].first].result.zncc >= zncc_threshold)
-				{
-					pois_fit.push_back(poi_queue[current_matches[i].first]);
-				}
+				pois_fit.push_back(poi_queue[i]);
 			}
 		}
-		else //try KNN search if the obtained neighbor POIs are not enough
+
+		//no strain from too few points, or from points that define no plane
+		DeformationVector2D fitted;
+		if ((int)pois_fit.size() >= neighbor_number_min && fitDisplacement(*poi, pois_fit, fitted))
 		{
-			std::vector<POI2D>().swap(pois_fit);
-
-			std::vector<uint32_t> k_neighbors_idx;
-			std::vector<float> squared_distance;
-			neighbor_num = neighbor_search->knnSearch(current_point, neighbor_number_min, k_neighbors_idx, squared_distance);
-
-			for (int i = 0; i < neighbor_num; i++)
-			{
-				if (poi_queue[k_neighbors_idx[i]].result.zncc >= zncc_threshold)
-				{
-					pois_fit.push_back(poi_queue[k_neighbors_idx[i]]);
-				}
-			}
-		}
-		neighbor_num = (int)pois_fit.size();
-
-		//terminate the procedure if there are insufficient neighbors for strain calculation
-		if (neighbor_num >= neighbor_number_min)
-		{
-			//create matrices of displacments
-			Eigen::VectorXf u_vector(neighbor_num);
-			Eigen::VectorXf v_vector(neighbor_num);
-
-			//construct coefficient matrix
-			Eigen::MatrixXf coefficient_matrix = Eigen::MatrixXf::Zero(neighbor_num, 3);
-
-			//fill coefficient matrix, u_vector and v_vector
-			for (int i = 0; i < neighbor_num; i++)
-			{
-				coefficient_matrix(i, 0) = 1.f;
-				coefficient_matrix(i, 1) = pois_fit[i].x - poi->x;
-				coefficient_matrix(i, 2) = pois_fit[i].y - poi->y;
-
-				u_vector(i) = pois_fit[i].deformation.u;
-				v_vector(i) = pois_fit[i].deformation.v;
-			}
-
-			//solve the equations to obtain gradients of u and v. A single QR decomposition is
-			//reused for both solves (colPivHouseholderQr() was previously called twice,
-			//decomposing the same coefficient_matrix redundantly) and its rank checked first --
-			//a local neighborhood that's degenerate for this fit (e.g. neighbors nearly
-			//collinear, or all but coincident) previously flowed straight into solve() and
-			//produced a silently wrong strain value with no indication anything was wrong,
-			//unlike DICe's equivalent fit which gates on a condition-number check (GECON/rcond)
-			//before trusting the result
-			Eigen::ColPivHouseholderQR<Eigen::MatrixXf> qr(coefficient_matrix);
-			if (qr.rank() < 3)
-			{
-				return;
-			}
-			Eigen::VectorXf u_gradient = qr.solve(u_vector);
-			Eigen::VectorXf v_gradient = qr.solve(v_vector);
-			float ux = u_gradient(1, 0);
-			float uy = u_gradient(2, 0);
-			float vx = v_gradient(1, 0);
-			float vy = v_gradient(2, 0);
+			const float ux = fitted.ux, uy = fitted.uy;
+			const float vx = fitted.vx, vy = fitted.vy;
 
 			poi->strain_reach = farthestNeighbor(current_point, pois_fit);
 
@@ -306,8 +249,9 @@ namespace opencorr
 
 		//POI queue for displacment field fitting
 		std::vector<POI2DS> pois_fit;
-		auto use = [&](const POI2DS& neighbor)
+		for (const uint32_t i : neighbor_search->around(current_point, subregion_radius, neighbor_number_min))
 		{
+			const POI2DS& neighbor = poi_queue[i];
 			if (neighbor.result.r1r2_zncc >= zncc_threshold
 				&& neighbor.result.r1t1_zncc >= zncc_threshold
 				&& neighbor.result.r1t2_zncc >= zncc_threshold
@@ -315,29 +259,8 @@ namespace opencorr
 			{
 				pois_fit.push_back(neighbor);
 			}
-		};
-
-		//search the neighbor keypoints in a subregion of given radius
-		std::vector<nanoflann::ResultItem<uint32_t, float>> current_matches;
-		int neighbor_num = neighbor_search->radiusSearch(current_point, subregion_radius, current_matches);
-		if (neighbor_num >= neighbor_number_min)
-		{
-			for (int i = 0; i < neighbor_num; i++)
-			{
-				use(poi_queue[current_matches[i].first]);
-			}
 		}
-		else //try KNN search if the obtained neighbor POIs are not enough
-		{
-			std::vector<uint32_t> k_neighbors_idx;
-			std::vector<float> squared_distance;
-			neighbor_num = neighbor_search->knnSearch(current_point, neighbor_number_min, k_neighbors_idx, squared_distance);
-			for (int i = 0; i < neighbor_num; i++)
-			{
-				use(poi_queue[k_neighbors_idx[i]]);
-			}
-		}
-		neighbor_num = (int)pois_fit.size();
+		const int neighbor_num = (int)pois_fit.size();
 
 		//terminate the procedure if there are insufficient neighbors for strain calculation
 		if (neighbor_num < neighbor_number_min)
@@ -451,84 +374,23 @@ namespace opencorr
 		//3D point for approximation of nearest neighbors
 		Point3D current_point(poi->x, poi->y, poi->z);
 
-		//POI queue for displacment field fitting
+		//the points of the subregion that correlated well enough to fit
 		std::vector<POI3D> pois_fit;
-
-		//search the neighbor keypoints in a subregion of given radius
-		std::vector<nanoflann::ResultItem<uint32_t, float>> current_matches;
-		int neighbor_num = neighbor_search->radiusSearch(current_point, subregion_radius, current_matches);
-		if (neighbor_num >= neighbor_number_min)
+		for (const uint32_t i : neighbor_search->around(current_point, subregion_radius, neighbor_number_min))
 		{
-			for (int i = 0; i < neighbor_num; i++)
+			if (poi_queue[i].result.zncc >= zncc_threshold)
 			{
-				if (poi_queue[current_matches[i].first].result.zncc >= zncc_threshold)
-				{
-					pois_fit.push_back(poi_queue[current_matches[i].first]);
-				}
+				pois_fit.push_back(poi_queue[i]);
 			}
 		}
-		else //try KNN search if the obtained neighbor POIs are not enough
+
+		//no strain from too few points, or from points that define no plane
+		DeformationVector3D fitted;
+		if ((int)pois_fit.size() >= neighbor_number_min && fitDisplacement(*poi, pois_fit, fitted))
 		{
-			std::vector<POI3D>().swap(pois_fit);
-
-			std::vector<uint32_t> k_neighbors_idx;
-			std::vector<float> squared_distance;
-			neighbor_num = neighbor_search->knnSearch(current_point, neighbor_number_min, k_neighbors_idx, squared_distance);
-
-			for (int i = 0; i < neighbor_num; i++)
-			{
-				if (poi_queue[k_neighbors_idx[i]].result.zncc >= zncc_threshold)
-				{
-					pois_fit.push_back(poi_queue[k_neighbors_idx[i]]);
-				}
-			}
-		}
-		neighbor_num = (int)pois_fit.size();
-
-		//terminate the procedure if there are insufficient neighbors for strain calculation
-		if (neighbor_num >= neighbor_number_min)
-		{
-			//create matrices of displacments
-			Eigen::VectorXf u_vector(neighbor_num);
-			Eigen::VectorXf v_vector(neighbor_num);
-			Eigen::VectorXf w_vector(neighbor_num);
-
-			//construct coefficient matrix
-			Eigen::MatrixXf coefficient_matrix = Eigen::MatrixXf::Zero(neighbor_num, 4);
-
-			//fill coefficient matrix, u_vector, v_vector, and w_vector
-			for (int i = 0; i < neighbor_num; i++)
-			{
-				coefficient_matrix(i, 0) = 1.f;
-				coefficient_matrix(i, 1) = pois_fit[i].x - poi->x;
-				coefficient_matrix(i, 2) = pois_fit[i].y - poi->y;
-				coefficient_matrix(i, 3) = pois_fit[i].z - poi->z;
-
-				u_vector(i) = pois_fit[i].deformation.u;
-				v_vector(i) = pois_fit[i].deformation.v;
-				w_vector(i) = pois_fit[i].deformation.w;
-			}
-
-			//solve the equations to obtain gradients of u, v, and w -- single shared QR
-			//decomposition (see the 2D compute()'s own comment on why) plus the same
-			//degenerate-fit rank guard
-			Eigen::ColPivHouseholderQR<Eigen::MatrixXf> qr(coefficient_matrix);
-			if (qr.rank() < 4)
-			{
-				return;
-			}
-			Eigen::VectorXf u_gradient = qr.solve(u_vector);
-			Eigen::VectorXf v_gradient = qr.solve(v_vector);
-			Eigen::VectorXf w_gradient = qr.solve(w_vector);
-			float ux = u_gradient(1, 0);
-			float uy = u_gradient(2, 0);
-			float uz = u_gradient(3, 0);
-			float vx = v_gradient(1, 0);
-			float vy = v_gradient(2, 0);
-			float vz = v_gradient(3, 0);
-			float wx = w_gradient(1, 0);
-			float wy = w_gradient(2, 0);
-			float wz = w_gradient(3, 0);
+			const float ux = fitted.ux, uy = fitted.uy, uz = fitted.uz;
+			const float vx = fitted.vx, vy = fitted.vy, vz = fitted.vz;
+			const float wx = fitted.wx, wy = fitted.wy, wz = fitted.wz;
 
 			poi->strain_reach = farthestNeighbor(current_point, pois_fit);
 

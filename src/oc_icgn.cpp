@@ -278,11 +278,8 @@ namespace opencorr
 			subset_ry = poi->subset_radius.y;
 		}
 
-		if (poi->y - subset_ry < 0 || poi->x - subset_rx < 0
-			|| poi->y + subset_ry > ref_img->height - 1 || poi->x + subset_rx > ref_img->width - 1
-			|| !std::isfinite(poi->deformation.u) || !std::isfinite(poi->deformation.v) || poi->result.zncc < 0)
+		if (!canStart(poi, subset_rx, subset_ry))
 		{
-			poi->result.zncc = poi->result.zncc >= 0 ? (float)STATUS_INVALID_SUBSET_OR_GUESS : poi->result.zncc;
 			return;
 		}
 
@@ -364,55 +361,13 @@ namespace opencorr
 		Deformation2D1 p_current, p_increment;
 		p_current.setDeformation(p_initial);
 		float dp_norm_max, znssd;
-		Point2D local_coor, warped_coor, global_coor;
 
 		do
 		{
 			iteration_counter++;
 
 			//reconstruct target subset
-			for (int r = 0; r < subset_height; r++)
-			{
-				for (int c = 0; c < subset_width; c++)
-				{
-					int x_local = c - subset_rx;
-					int y_local = r - subset_ry;
-					local_coor.x = x_local;
-					local_coor.y = y_local;
-					warped_coor = p_current.warp(local_coor);
-					global_coor = icgn->tar_subset->center + warped_coor;
-					icgn->tar_subset->eg_mat(r, c) = tar_interp->compute(global_coor);
-				}
-			}
-
-			//Interpolation2D::compute() (e.g. BicubicBspline) returns the exact sentinel
-			//OUT_OF_BOUNDS for a coordinate outside the target image's interpolatable
-			//range, detecting a partially-out-of-bounds warped subset (a deformation guess
-			//that pushes SOME but not all sample points outside the image). Without this
-			//check the fabricated values silently blend into the ZNSSD cost below as if
-			//they were real intensities.
-			//
-			//⚑ Compared for EQUALITY against the sentinel, not for "is it negative".
-			//The earlier test was `< 0.f`, justified by "a real pixel intensity is never
-			//negative" -- true of stored pixels, and false of INTERPOLATED ones. A bicubic
-			//B-spline undershoots near a sharp edge, which is precisely what a speckle dot
-			//is, so in-bounds samples of perfectly good data come back below zero:
-			//measured on a synthetic speckle image, 48 of 18281 in-bounds samples were
-			//negative, reaching -8.02. A subset is 1089 samples, so nearly every one
-			//contained at least one, and ICGN rejected 157 of 209 valid points while
-			//NR and IC-LM solved all 209.
-			//
-			//The sentinel is assigned as a literal and never computed, so exact comparison
-			//is sound -- and it is what oc_crack_residual.cpp and oc_uncertainty.cpp
-			//already do with the same value.
-			//Copied to a local: Eigen's array comparison binds its operand by
-			//reference, which ODR-uses the in-class constexpr and fails to link.
-			const float out_of_bounds = BicubicBspline::OUT_OF_BOUNDS;
-			//a masked pixel takes no part, so it may leave the image without rejecting the point
-			const bool off_image = masked
-				? ((icgn->tar_subset->eg_mat.array() == out_of_bounds) && (icgn->ref_subset->weight.array() > 0.f)).any()
-				: (icgn->tar_subset->eg_mat.array() == out_of_bounds).any();
-			if (off_image)
+			if (!sampleWarped(*icgn->tar_subset, *tar_interp, p_current, masked ? icgn->ref_subset.get() : nullptr))
 			{
 				poi->result.zncc = (float)STATUS_INVALID_SUBSET_OR_GUESS;
 				return;
@@ -532,11 +487,8 @@ namespace opencorr
 			subset_ry = poi->subset_radius.y;
 		}
 
-		if (poi->y - subset_ry < 0 || poi->x - subset_rx < 0
-			|| poi->y + subset_ry > ref_img->height - 1 || poi->x + subset_rx > ref_img->width - 1
-			|| !std::isfinite(poi->deformation.u) || !std::isfinite(poi->deformation.v) || poi->result.zncc < 0)
+		if (!canStart(poi, subset_rx, subset_ry))
 		{
-			poi->result.zncc = poi->result.zncc >= 0 ? (float)STATUS_INVALID_SUBSET_OR_GUESS : poi->result.zncc;
 			return;
 		}
 
@@ -622,37 +574,12 @@ namespace opencorr
 		Deformation2D1 p_current, p_increment;
 		p_current.setDeformation(p_initial);
 		float dp_norm_max, znssd;
-		Point2D local_coor, warped_coor, global_coor;
 		do
 		{
 			iteration_counter++;
 
 			//reconstruct target subset
-			for (int r = 0; r < subset_height; r++)
-			{
-				for (int c = 0; c < subset_width; c++)
-				{
-					int x_local = c - subset_rx;
-					int y_local = r - subset_ry;
-					local_coor.x = (x_local - center_offset.x);
-					local_coor.y = (y_local - center_offset.y);
-					warped_coor = p_current.warp(local_coor);
-					global_coor = icgn->tar_subset->center + warped_coor;
-					icgn->tar_subset->eg_mat(r, c) = tar_interp->compute(global_coor);
-				}
-			}
-
-			//see the comment on the equivalent check in ICGN2D1::compute(POI2D*) above
-			//Exact sentinel comparison, not "is it negative" -- see the note at the
-			//first of these four sites for why the difference matters.
-			//Copied to a local: Eigen's array comparison binds its operand by
-			//reference, which ODR-uses the in-class constexpr and fails to link.
-			const float out_of_bounds = BicubicBspline::OUT_OF_BOUNDS;
-			//a masked pixel takes no part, so it may leave the image without rejecting the point
-			const bool off_image = masked
-				? ((icgn->tar_subset->eg_mat.array() == out_of_bounds) && (icgn->ref_subset->weight.array() > 0.f)).any()
-				: (icgn->tar_subset->eg_mat.array() == out_of_bounds).any();
-			if (off_image)
+			if (!sampleWarped(*icgn->tar_subset, *tar_interp, p_current, masked ? icgn->ref_subset.get() : nullptr))
 			{
 				poi->result.zncc = (float)STATUS_INVALID_SUBSET_OR_GUESS;
 				return;
@@ -898,11 +825,8 @@ namespace opencorr
 			subset_ry = poi->subset_radius.y;
 		}
 
-		if (poi->y - subset_ry < 0 || poi->x - subset_rx < 0
-			|| poi->y + subset_ry > ref_img->height - 1 || poi->x + subset_rx > ref_img->width - 1
-			|| !std::isfinite(poi->deformation.u) || !std::isfinite(poi->deformation.v) || poi->result.zncc < 0)
+		if (!canStart(poi, subset_rx, subset_ry))
 		{
-			poi->result.zncc = poi->result.zncc >= 0 ? (float)STATUS_INVALID_SUBSET_OR_GUESS : poi->result.zncc;
 			return;
 		}
 		int subset_width = 2 * subset_rx + 1;
@@ -992,36 +916,11 @@ namespace opencorr
 		Deformation2D2 p_current, p_increment;
 		p_current.setDeformation(p_initial);
 		float dp_norm_max, znssd;
-		Point2D local_coor, warped_coor, global_coor;
 		do
 		{
 			iteration_counter++;
 			//reconstruct target subset
-			for (int r = 0; r < subset_height; r++)
-			{
-				for (int c = 0; c < subset_width; c++)
-				{
-					int x_local = c - subset_rx;
-					int y_local = r - subset_ry;
-					local_coor.x = x_local;
-					local_coor.y = y_local;
-					warped_coor = p_current.warp(local_coor);
-					global_coor = icgn->tar_subset->center + warped_coor;
-					icgn->tar_subset->eg_mat(r, c) = tar_interp->compute(global_coor);
-				}
-			}
-
-			//see the comment on the equivalent check in ICGN2D1::compute(POI2D*) above
-			//Exact sentinel comparison, not "is it negative" -- see the note at the
-			//first of these four sites for why the difference matters.
-			//Copied to a local: Eigen's array comparison binds its operand by
-			//reference, which ODR-uses the in-class constexpr and fails to link.
-			const float out_of_bounds = BicubicBspline::OUT_OF_BOUNDS;
-			//a masked pixel takes no part, so it may leave the image without rejecting the point
-			const bool off_image = masked
-				? ((icgn->tar_subset->eg_mat.array() == out_of_bounds) && (icgn->ref_subset->weight.array() > 0.f)).any()
-				: (icgn->tar_subset->eg_mat.array() == out_of_bounds).any();
-			if (off_image)
+			if (!sampleWarped(*icgn->tar_subset, *tar_interp, p_current, masked ? icgn->ref_subset.get() : nullptr))
 			{
 				poi->result.zncc = (float)STATUS_INVALID_SUBSET_OR_GUESS;
 				return;
@@ -1157,11 +1056,8 @@ namespace opencorr
 			subset_ry = poi->subset_radius.y;
 		}
 
-		if (poi->y - subset_ry < 0 || poi->x - subset_rx < 0
-			|| poi->y + subset_ry > ref_img->height - 1 || poi->x + subset_rx > ref_img->width - 1
-			|| !std::isfinite(poi->deformation.u) || !std::isfinite(poi->deformation.v) || poi->result.zncc < 0)
+		if (!canStart(poi, subset_rx, subset_ry))
 		{
-			poi->result.zncc = poi->result.zncc >= 0 ? (float)STATUS_INVALID_SUBSET_OR_GUESS : poi->result.zncc;
 			return;
 		}
 		//set subset dimension
@@ -1256,35 +1152,11 @@ namespace opencorr
 		Deformation2D2 p_current, p_increment;
 		p_current.setDeformation(p_initial);
 		float dp_norm_max, znssd;
-		Point2D local_coor, warped_coor, global_coor;
 		do
 		{
 			iteration_counter++;
 			//reconstruct target subset
-			for (int r = 0; r < subset_height; r++)
-			{
-				for (int c = 0; c < subset_width; c++)
-				{
-					int x_local = c - subset_rx;
-					int y_local = r - subset_ry;
-					local_coor.x = x_local - center_offset.x;
-					local_coor.y = y_local - center_offset.y;
-					warped_coor = p_current.warp(local_coor);
-					global_coor = icgn->tar_subset->center + warped_coor;
-					icgn->tar_subset->eg_mat(r, c) = tar_interp->compute(global_coor);
-				}
-			}
-			//see the comment on the equivalent check in ICGN2D1::compute(POI2D*) above
-			//Exact sentinel comparison, not "is it negative" -- see the note at the
-			//first of these four sites for why the difference matters.
-			//Copied to a local: Eigen's array comparison binds its operand by
-			//reference, which ODR-uses the in-class constexpr and fails to link.
-			const float out_of_bounds = BicubicBspline::OUT_OF_BOUNDS;
-			//a masked pixel takes no part, so it may leave the image without rejecting the point
-			const bool off_image = masked
-				? ((icgn->tar_subset->eg_mat.array() == out_of_bounds) && (icgn->ref_subset->weight.array() > 0.f)).any()
-				: (icgn->tar_subset->eg_mat.array() == out_of_bounds).any();
-			if (off_image)
+			if (!sampleWarped(*icgn->tar_subset, *tar_interp, p_current, masked ? icgn->ref_subset.get() : nullptr))
 			{
 				poi->result.zncc = (float)STATUS_INVALID_SUBSET_OR_GUESS;
 				return;

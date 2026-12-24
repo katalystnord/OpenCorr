@@ -168,18 +168,8 @@ namespace opencorr
 		//set instance w.r.t. thread id 
 		std::unique_ptr<NR2D1_>& fa_nr = getInstance(omp_get_thread_num());
 
-		if (poi->y - subset_radius_y < 0 || poi->x - subset_radius_x < 0
-			|| poi->y + subset_radius_y > ref_img->height - 1 || poi->x + subset_radius_x > ref_img->width - 1
-			|| !std::isfinite(poi->deformation.u) || !std::isfinite(poi->deformation.v) || poi->result.zncc < 0)
+		if (!canStart(poi, subset_radius_x, subset_radius_y))
 		{
-			//matches ICGN2D1/ICLM2D1's identical out-of-bounds-subset/invalid-guess precondition
-			//check, including the early return (this branch used to be an if/else that fell
-			//through to the post-loop convergence/NaN checks below instead of returning --
-			//which could silently overwrite this rejection with a stale
-			//STATUS_MAX_ITERATIONS_REACHED left over from an earlier compute() call on the
-			//same POI2D, e.g. via ReliabilityGuided2D's retry-on-a-reused-POI pattern, since
-			//poi->result.convergence/iteration aren't reset by this branch)
-			poi->result.zncc = poi->result.zncc >= 0 ? (float)STATUS_INVALID_SUBSET_OR_GUESS : poi->result.zncc;
 			return;
 		}
 
@@ -253,7 +243,13 @@ namespace opencorr
 		do
 		{
 			iteration_counter++;
-			//reconstruct the subsets of warped target as well as the corresponding matrices of its gradients
+			if (!sampleWarped(*fa_nr->tar_subset, *tar_interp, p_current, masked ? fa_nr->ref_subset.get() : nullptr))
+			{
+				poi->result.zncc = (float)STATUS_INVALID_SUBSET_OR_GUESS;
+				return;
+			}
+
+			//the gradients of the target at the same places
 			for (int r = 0; r < subset_height; r++)
 			{
 				for (int c = 0; c < subset_width; c++)
@@ -264,23 +260,9 @@ namespace opencorr
 					Point2D warped_coor = p_current.warp(local_coor);
 					Point2D global_coor = fa_nr->tar_subset->center + warped_coor;
 
-					fa_nr->tar_subset->eg_mat(r, c) = tar_interp->compute(global_coor);
 					fa_nr->tar_gradient_x(r, c) = tar_interp_x->compute(global_coor);
 					fa_nr->tar_gradient_y(r, c) = tar_interp_y->compute(global_coor);
 				}
-			}
-			//a sample off the target is the interpolator's OUT_OF_BOUNDS sentinel; a masked
-			//pixel takes no part, so it may leave the image, and a valid one may not.
-			//Unmasked as well since 2026-12-24: blended in as intensity, it gave answers up to
-			//0.31 px wrong with nothing to show it.
-			const float out_of_bounds = BicubicBspline::OUT_OF_BOUNDS;
-			const bool off_image = masked
-				? ((fa_nr->tar_subset->eg_mat.array() == out_of_bounds) && (fa_nr->ref_subset->weight.array() > 0.f)).any()
-				: (fa_nr->tar_subset->eg_mat.array() == out_of_bounds).any();
-			if (off_image)
-			{
-				poi->result.zncc = (float)STATUS_INVALID_SUBSET_OR_GUESS;
-				return;
 			}
 			float tar_mean_norm = masked
 				? fa_nr->tar_subset->maskedZeroMeanNorm(fa_nr->ref_subset->weight, fa_nr->ref_subset->valid_count)

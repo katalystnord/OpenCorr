@@ -163,11 +163,8 @@ namespace opencorr
 			subset_ry = poi->subset_radius.y;
 		}
 
-		if (poi->y - subset_ry < 0 || poi->x - subset_rx < 0
-			|| poi->y + subset_ry > ref_img->height - 1 || poi->x + subset_rx > ref_img->width - 1
-			|| !std::isfinite(poi->deformation.u) || !std::isfinite(poi->deformation.v) || poi->result.zncc < 0)
+		if (!canStart(poi, subset_rx, subset_ry))
 		{
-			poi->result.zncc = poi->result.zncc >= 0 ? (float)STATUS_INVALID_SUBSET_OR_GUESS : poi->result.zncc;
 			return;
 		}
 
@@ -238,7 +235,6 @@ namespace opencorr
 		int iteration_counter = 0; //initialize iteration counter
 		Deformation2D1 p_current, p_increment;
 		p_current.setDeformation(p_initial);
-		Point2D local_coor, warped_coor, global_coor;
 		float dp_norm_max, znssd, current_lambda;
 		float znssd0 = 4.f;
 		Matrix6f identity_mat;
@@ -249,29 +245,7 @@ namespace opencorr
 			iteration_counter++;
 
 			//reconstruct target subset
-			for (int r = 0; r < subset_height; r++)
-			{
-				for (int c = 0; c < subset_width; c++)
-				{
-					int x_local = c - subset_rx;
-					int y_local = r - subset_ry;
-					local_coor.x = x_local;
-					local_coor.y = y_local;
-					warped_coor = p_current.warp(local_coor);
-					global_coor = iclm->tar_subset->center + warped_coor;
-					iclm->tar_subset->eg_mat(r, c) = tar_interp->compute(global_coor);
-				}
-			}
-
-			//a sample off the target is the interpolator's OUT_OF_BOUNDS sentinel; a masked
-			//pixel takes no part, so it may leave the image, and a valid one may not.
-			//Unmasked as well since 2026-12-24: blended in as intensity, it gave answers up to
-			//0.31 px wrong with nothing to show it.
-			const float out_of_bounds = BicubicBspline::OUT_OF_BOUNDS;
-			const bool off_image = masked
-				? ((iclm->tar_subset->eg_mat.array() == out_of_bounds) && (iclm->ref_subset->weight.array() > 0.f)).any()
-				: (iclm->tar_subset->eg_mat.array() == out_of_bounds).any();
-			if (off_image)
+			if (!sampleWarped(*iclm->tar_subset, *tar_interp, p_current, masked ? iclm->ref_subset.get() : nullptr))
 			{
 				poi->result.zncc = (float)STATUS_INVALID_SUBSET_OR_GUESS;
 				return;
@@ -547,11 +521,8 @@ namespace opencorr
 			subset_ry = poi->subset_radius.y;
 		}
 
-		if (poi->y - subset_ry < 0 || poi->x - subset_rx < 0
-			|| poi->y + subset_ry > ref_img->height - 1 || poi->x + subset_rx > ref_img->width - 1
-			|| !std::isfinite(poi->deformation.u) || !std::isfinite(poi->deformation.v) || poi->result.zncc < 0)
+		if (!canStart(poi, subset_rx, subset_ry))
 		{
-			poi->result.zncc = poi->result.zncc >= 0 ? (float)STATUS_INVALID_SUBSET_OR_GUESS : poi->result.zncc;
 			return;
 		}
 
@@ -630,7 +601,6 @@ namespace opencorr
 		int iteration_counter = 0; //initialize iteration counter
 		Deformation2D2 p_current, p_increment;
 		p_current.setDeformation(p_initial);
-		Point2D local_coor, warped_coor, global_coor;
 		float dp_norm_max, znssd, current_lambda;
 		float znssd0 = 4.f;
 		Matrix12f identity_mat;
@@ -640,29 +610,7 @@ namespace opencorr
 		{
 			iteration_counter++;
 			//reconstruct target subset
-			for (int r = 0; r < subset_height; r++)
-			{
-				for (int c = 0; c < subset_width; c++)
-				{
-					int x_local = c - subset_rx;
-					int y_local = r - subset_ry;
-					local_coor.x = x_local;
-					local_coor.y = y_local;
-					warped_coor = p_current.warp(local_coor);
-					global_coor = iclm->tar_subset->center + warped_coor;
-					iclm->tar_subset->eg_mat(r, c) = tar_interp->compute(global_coor);
-				}
-			}
-
-			//a sample off the target is the interpolator's OUT_OF_BOUNDS sentinel; a masked
-			//pixel takes no part, so it may leave the image, and a valid one may not.
-			//Unmasked as well since 2026-12-24: blended in as intensity, it gave answers up to
-			//0.31 px wrong with nothing to show it.
-			const float out_of_bounds = BicubicBspline::OUT_OF_BOUNDS;
-			const bool off_image = masked
-				? ((iclm->tar_subset->eg_mat.array() == out_of_bounds) && (iclm->ref_subset->weight.array() > 0.f)).any()
-				: (iclm->tar_subset->eg_mat.array() == out_of_bounds).any();
-			if (off_image)
+			if (!sampleWarped(*iclm->tar_subset, *tar_interp, p_current, masked ? iclm->ref_subset.get() : nullptr))
 			{
 				poi->result.zncc = (float)STATUS_INVALID_SUBSET_OR_GUESS;
 				return;

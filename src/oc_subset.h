@@ -28,6 +28,7 @@
 #include <utility>
 
 #include "oc_image.h"
+#include "oc_interpolation.h"
 #include "oc_point.h"
 
 namespace opencorr
@@ -94,6 +95,51 @@ namespace opencorr
 	private:
 		std::shared_ptr<std::set<std::pair<int, int>>> obstructed_pixels = std::make_shared<std::set<std::pair<int, int>>>();
 	};
+
+	//true if the whole subset around `center` lies in an image of this size. False for a
+	//center that is not a number.
+	bool subsetFits(const Point2D& center, int radius_x, int radius_y, int width, int height);
+
+	//Fills `subset` from `image` where the deformation puts each of its pixels. The one place
+	//where a sample off the image is recognized, so that no solver blends the interpolator's
+	//OUT_OF_BOUNDS in as if it were a gray value; that was done in seven places and was wrong
+	//in several of them, up to 0.31 px with nothing to show it.
+	//
+	//Returns false, with the subset partly filled, if a pixel that counts falls off the image.
+	//`mask` is the reference subset whose weight says which pixels count, nullptr for all; a
+	//pixel that does not count may fall anywhere and is left at zero.
+	//
+	//⚑ Compared for EQUALITY with the sentinel, never "is it negative": a bicubic B-spline
+	//undershoots beside a sharp edge, which is what a speckle dot is. Measured on a synthetic
+	//speckle image, 48 of 18281 good samples were negative, down to -8.02, and that test
+	//refused 157 of 209 good points.
+	template <class Deformation>
+	bool sampleWarped(Subset2D& subset, Interpolation2D& image, Deformation& deformation, const Subset2D* mask = nullptr)
+	{
+		Point2D local_coor, warped_coor, global_coor;
+		for (int r = 0; r < subset.height; r++)
+		{
+			for (int c = 0; c < subset.width; c++)
+			{
+				if (mask != nullptr && mask->weight(r, c) == 0.f)
+				{
+					subset.eg_mat(r, c) = 0.f;
+					continue;
+				}
+				local_coor.x = c - subset.radius_x;
+				local_coor.y = r - subset.radius_y;
+				warped_coor = deformation.warp(local_coor);
+				global_coor = subset.center + warped_coor;
+				const float sample = image.compute(global_coor);
+				if (sample == Interpolation2D::OUT_OF_BOUNDS)
+				{
+					return false;
+				}
+				subset.eg_mat(r, c) = sample;
+			}
+		}
+		return true;
+	}
 
 	class Subset3D
 	{

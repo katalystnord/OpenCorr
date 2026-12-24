@@ -147,6 +147,11 @@ namespace opencorr
 		//too small a share of the subset is valid to correlate. Shared by every 2D solver.
 		bool weighSubset(Subset2D& ref_subset, POI2D* poi, bool& masked) const;
 
+		//true if `poi` can be solved from: its subset lies in the reference image, its starting
+		//displacement is a number, and nothing before this refused it. If not, it is stamped
+		//STATUS_INVALID_SUBSET_OR_GUESS, or keeps the reason it already has.
+		bool canStart(POI2D* poi, int radius_x, int radius_y) const;
+
 		virtual void prepare() = 0;
 		virtual void compute(POI2D* poi) = 0;
 		virtual void compute(std::vector<POI2D>& poi_queue) = 0;

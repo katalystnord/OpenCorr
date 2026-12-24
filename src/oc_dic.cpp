@@ -48,6 +48,21 @@ namespace opencorr
 			&& valid_pixels->validCount(x, y, radius_x, radius_y) < (2 * radius_x + 1) * (2 * radius_y + 1);
 	}
 
+	bool DIC::canStart(POI2D* poi, int radius_x, int radius_y) const
+	{
+		if (poi->result.zncc < 0)
+		{
+			return false;
+		}
+		if (!subsetFits(*poi, radius_x, radius_y, ref_img->width, ref_img->height)
+			|| !std::isfinite(poi->deformation.u) || !std::isfinite(poi->deformation.v))
+		{
+			poi->result.zncc = (float)STATUS_INVALID_SUBSET_OR_GUESS;
+			return false;
+		}
+		return true;
+	}
+
 	bool DIC::weighSubset(Subset2D& ref_subset, POI2D* poi, bool& masked) const
 	{
 		masked = false;

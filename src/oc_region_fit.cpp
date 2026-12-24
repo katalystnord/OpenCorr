@@ -14,7 +14,8 @@
 
  #include <omp.h>
  
- #include "oc_region_fit.h"
+ #include "oc_local_fit.h"
+#include "oc_region_fit.h"
 
 namespace opencorr
 {
@@ -79,13 +80,13 @@ namespace opencorr
 
 	void RegionFit2D::prepare()
 	{
-#pragma omp parallel for num_threads(thread_number)
-		for (int i = 0; i < thread_number; i++)
+		//one tree, which every thread reads through a searcher of its own
+		instance_pool[0]->clear();
+		instance_pool[0]->assignPoints(*neighbor_reliable);
+		instance_pool[0]->constructKdTree();
+		for (int i = 1; i < thread_number; i++)
 		{
-			instance_pool[i]->clear();
-
-			instance_pool[i]->assignPoints(*neighbor_reliable);
-			instance_pool[i]->constructKdTree();
+			instance_pool[i]->shareTreeFrom(*instance_pool[0]);
 		}
 	}
 
@@ -97,64 +98,18 @@ namespace opencorr
 		//3D point for approximation of nearest neighbors
 		Point3D current_point(poi->x, poi->y, 0.f);
 
-		//POI queue for displacment field fitting
+		//the reliable points near this one
 		std::vector<POI2D> pois_fit;
-
-		//search the neighbor POIs in a region of given radius
-		std::vector<nanoflann::ResultItem<uint32_t, float>> current_matches;
-		int neighbor_num = neighbor_search->radiusSearch(current_point, neighbor_search_radius, current_matches);
-
-		if (neighbor_num >= neighbor_number_min)
+		for (const uint32_t i : neighbor_search->around(current_point, neighbor_search_radius, neighbor_number_min))
 		{
-			for (int i = 0; i < neighbor_num; i++)
-			{
-				pois_fit.emplace_back((*neighbor_reliable)[current_matches[i].first]);
-			}
+			pois_fit.push_back((*neighbor_reliable)[i]);
 		}
-		else //try KNN search if the obtained neighbor POIs are not enough
-		{
-			std::vector<uint32_t> k_neighbor_idx;
-			std::vector<float> squared_distance;
-			neighbor_num = neighbor_search->knnSearch(current_point, neighbor_number_min, k_neighbor_idx, squared_distance);
-			for (int i = 0; i < neighbor_num; i++)
-			{
-				pois_fit.emplace_back((*neighbor_reliable)[k_neighbor_idx[i]]);
-			}
-		}
-		neighbor_num = (int)pois_fit.size();
 
 		//terminate the procedure if the reliable neighbor POIs are not enough
-		if (neighbor_num >= neighbor_number_min)
+		if ((int)pois_fit.size() >= neighbor_number_min)
 		{
-			//create matrices of displacments
-			Eigen::VectorXf u_vector(neighbor_num);
-			Eigen::VectorXf v_vector(neighbor_num);
-
-			//create the matrix of local coordinates
-			Eigen::MatrixXf local_corr_matrix = Eigen::MatrixXf::Zero(neighbor_num, 3);
-
-			//fill local coordinate matrix, u_vector and v_vector
-			for (int i = 0; i < neighbor_num; i++)
-			{
-				local_corr_matrix(i, 0) = 1.f;
-				local_corr_matrix(i, 1) = pois_fit[i].x - poi->x;
-				local_corr_matrix(i, 2) = pois_fit[i].y - poi->y;
-
-				u_vector(i) = pois_fit[i].deformation.u;
-				v_vector(i) = pois_fit[i].deformation.v;
-			}
-
-			//solve the equations to obtain gradients of u and v
-			Eigen::VectorXf u_gradient = local_corr_matrix.colPivHouseholderQr().solve(u_vector);
-			Eigen::VectorXf v_gradient = local_corr_matrix.colPivHouseholderQr().solve(v_vector);
-
-			poi->deformation.u = u_gradient(0);
-			poi->deformation.ux = u_gradient(1);
-			poi->deformation.uy = u_gradient(2);
-
-			poi->deformation.v = v_gradient(0);
-			poi->deformation.vx = v_gradient(1);
-			poi->deformation.vy = v_gradient(2);
+			//points all on a line still give a place to start from, so that is not refused
+			fitDisplacement(*poi, pois_fit, poi->deformation);
 
 			//reset zncc
 			poi->result.zncc = 0;
@@ -234,13 +189,13 @@ namespace opencorr
 
 	void RegionFit3D::prepare()
 	{
-#pragma omp parallel for num_threads(thread_number)
-		for (int i = 0; i < thread_number; i++)
+		//one tree, which every thread reads through a searcher of its own
+		instance_pool[0]->clear();
+		instance_pool[0]->assignPoints(*neighbor_reliable);
+		instance_pool[0]->constructKdTree();
+		for (int i = 1; i < thread_number; i++)
 		{
-			instance_pool[i]->clear();
-
-			instance_pool[i]->assignPoints(*neighbor_reliable);
-			instance_pool[i]->constructKdTree();
+			instance_pool[i]->shareTreeFrom(*instance_pool[0]);
 		}
 	}
 
@@ -252,75 +207,18 @@ namespace opencorr
 		//3D point for approximation of nearest neighbors
 		Point3D current_point(poi->x, poi->y, poi->z);
 
-		//POI queue for displacment field fitting
+		//the reliable points near this one
 		std::vector<POI3D> pois_fit;
-
-		//search the neighbor POIs in a region of given radius
-		std::vector<nanoflann::ResultItem<uint32_t, float>> current_matches;
-		int neighbor_num = neighbor_search->radiusSearch(current_point, neighbor_search_radius, current_matches);
-
-		if (neighbor_num >= neighbor_number_min)
+		for (const uint32_t i : neighbor_search->around(current_point, neighbor_search_radius, neighbor_number_min))
 		{
-			for (int i = 0; i < neighbor_num; i++)
-			{
-				pois_fit.emplace_back((*neighbor_reliable)[current_matches[i].first]);
-			}
+			pois_fit.push_back((*neighbor_reliable)[i]);
 		}
-		else //try KNN search if the obtained neighbor POIs are not enough
-		{
-			std::vector<uint32_t> k_neighbor_idx;
-			std::vector<float> squared_distance;
-			neighbor_num = neighbor_search->knnSearch(current_point, neighbor_number_min, k_neighbor_idx, squared_distance);
-			for (int i = 0; i < neighbor_num; i++)
-			{
-				pois_fit.emplace_back((*neighbor_reliable)[k_neighbor_idx[i]]);
-			}
-		}
-		neighbor_num = (int)pois_fit.size();
 
 		//terminate the procedure if the reliable neighbor POIs are not enough
-		if (neighbor_num >= neighbor_number_min)
+		if ((int)pois_fit.size() >= neighbor_number_min)
 		{
-			//create matrices of displacments
-			Eigen::VectorXf u_vector(neighbor_num);
-			Eigen::VectorXf v_vector(neighbor_num);
-			Eigen::VectorXf w_vector(neighbor_num);
-
-			//create the matrix of local coordinates
-			Eigen::MatrixXf local_corr_matrix = Eigen::MatrixXf::Zero(neighbor_num, 4);
-
-			//fill local coordinate matrix, u_vector and v_vector
-			for (int i = 0; i < neighbor_num; i++)
-			{
-				local_corr_matrix(i, 0) = 1.f;
-				local_corr_matrix(i, 1) = pois_fit[i].x - poi->x;
-				local_corr_matrix(i, 2) = pois_fit[i].y - poi->y;
-				local_corr_matrix(i, 3) = pois_fit[i].z - poi->z;
-
-				u_vector(i) = pois_fit[i].deformation.u;
-				v_vector(i) = pois_fit[i].deformation.v;
-				w_vector(i) = pois_fit[i].deformation.w;
-			}
-
-			//solve the equations to obtain gradients of u and v
-			Eigen::VectorXf u_gradient = local_corr_matrix.colPivHouseholderQr().solve(u_vector);
-			Eigen::VectorXf v_gradient = local_corr_matrix.colPivHouseholderQr().solve(v_vector);
-			Eigen::VectorXf w_gradient = local_corr_matrix.colPivHouseholderQr().solve(w_vector);
-
-			poi->deformation.u = u_gradient(0);
-			poi->deformation.ux = u_gradient(1);
-			poi->deformation.uy = u_gradient(2);
-			poi->deformation.uz = u_gradient(3);
-
-			poi->deformation.v = v_gradient(0);
-			poi->deformation.vx = v_gradient(1);
-			poi->deformation.vy = v_gradient(2);
-			poi->deformation.vz = v_gradient(3);
-
-			poi->deformation.w = w_gradient(0);
-			poi->deformation.wx = w_gradient(1);
-			poi->deformation.wy = w_gradient(2);
-			poi->deformation.wz = w_gradient(3);
+			//points all on a line still give a place to start from, so that is not refused
+			fitDisplacement(*poi, pois_fit, poi->deformation);
 
 			//reset zncc
 			poi->result.zncc = 0.f;

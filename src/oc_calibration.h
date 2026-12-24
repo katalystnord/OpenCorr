@@ -96,5 +96,10 @@ namespace opencorr
 		Point2D undistort(Point2D& point);
 	};
 
+	//F, for which x2^T * F * x1 = 0 where x1 and x2 are the same place seen by the two
+	//cameras, distortion removed. The first camera is at the origin of the world, and the
+	//matrices of both are up to date.
+	Eigen::Matrix3f fundamentalMatrix(const Calibration& view1_cam, const Calibration& view2_cam);
+
 } //opencorr
 #endif //_CALIBRATION_H_

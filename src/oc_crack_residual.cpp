@@ -65,14 +65,13 @@ namespace opencorr
 			deformed_positions[i].y = poi_queue[i].y + poi_queue[i].deformation.v;
 		}
 
-#pragma omp parallel for
-		for (int i = 0; i < thread_number; i++)
+		//one tree, which every thread reads through a searcher of its own
+		instance_pool[0]->clear();
+		instance_pool[0]->assignPoints(deformed_positions);
+		instance_pool[0]->constructKdTree();
+		for (int i = 1; i < thread_number; i++)
 		{
-			instance_pool[i]->clear();
-			instance_pool[i]->assignPoints(deformed_positions);
-			instance_pool[i]->setSearchRadius(search_radius);
-			instance_pool[i]->setSearchK(neighbor_number_min);
-			instance_pool[i]->constructKdTree();
+			instance_pool[i]->shareTreeFrom(*instance_pool[0]);
 		}
 	}
 
@@ -113,22 +112,8 @@ namespace opencorr
 
 				//search the neighbor POIs in a subregion of given radius, falling back to KNN
 				//if too few are found -- same two-step pattern as Strain::compute()
-				std::vector<uint32_t> neighbor_idx;
-				std::vector<nanoflann::ResultItem<uint32_t, float>> current_matches;
-				int neighbor_num = neighbor_search->radiusSearch(query_point, current_matches);
-				if (neighbor_num >= neighbor_number_min)
-				{
-					neighbor_idx.resize(neighbor_num);
-					for (int i = 0; i < neighbor_num; i++)
-					{
-						neighbor_idx[i] = current_matches[i].first;
-					}
-				}
-				else
-				{
-					std::vector<float> squared_distance;
-					neighbor_num = neighbor_search->knnSearch(query_point, neighbor_idx, squared_distance);
-				}
+				const std::vector<uint32_t> neighbor_idx = neighbor_search->around(query_point, search_radius, neighbor_number_min);
+				const int neighbor_num = (int)neighbor_idx.size();
 
 				if (neighbor_num < neighbor_number_min)
 				{

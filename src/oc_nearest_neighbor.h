@@ -17,7 +17,9 @@
 #ifndef _NEAREST_NEIGHBOR_H_
 #define _NEAREST_NEIGHBOR_H_
 
+#include <functional>
 #include <memory>
+#include <vector>
 
 #include <nanoflann.hpp>
 
@@ -80,6 +82,14 @@ namespace opencorr
 		struct KdTreeData
 		{
 			PointCloud point_cloud;
+
+			//⚑ A point whose place is not a number is not put in the tree: it is near nothing,
+			//and nanoflann can split a cloud that holds one without end, until the stack is gone
+			//and the program with it. How many points were kept
+			//before each one left out, which is what turns a place in the tree into one in the
+			//caller's queue.
+			std::vector<uint32_t> left_out;
+
 			KdTree* kdt_index = nullptr;
 
 			~KdTreeData()
@@ -97,6 +107,10 @@ namespace opencorr
 		//nanoflann's search calls write the query coordinates in here before searching,
 		//so two threads querying concurrently through the same scratch would race
 		float query_coor[3] = { 0.f };
+
+		void assign(size_t count, const std::function<Point(size_t)>& at);
+		uint32_t queueIndex(uint32_t in_tree) const;
+		bool setQuery(const Point3D& point); //false if it is not a place
 
 	public:
 		NearestNeighbor();
@@ -131,6 +145,11 @@ namespace opencorr
 		//remain safe to run concurrently with queries through source or any other
 		//instance sharing the same tree.
 		void shareTreeFrom(const NearestNeighbor& source);
+
+		//The points within `radius`, or the nearest `at_least` where there are fewer than that,
+		//however far away they lie; fewer still if there are no more. As places in the queue
+		//assigned. What every local fit here is made from.
+		std::vector<uint32_t> around(Point3D query_point, float radius, int at_least);
 
 		int radiusSearch(Point3D query_point, std::vector<nanoflann::ResultItem<uint32_t, float>>& matches);
 		int radiusSearch(Point3D query_point, float search_radius, std::vector<nanoflann::ResultItem<uint32_t, float>>& matches);

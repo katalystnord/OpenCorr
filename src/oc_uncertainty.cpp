@@ -161,33 +161,9 @@ namespace opencorr
 
 	float Uncertainty2D::znssd(Uncertainty2D_* instance, POI2D* poi, float ref_mean_norm, Deformation2D1& deformation, int subset_rx, int subset_ry)
 	{
-		int subset_width = 2 * subset_rx + 1;
-		int subset_height = 2 * subset_ry + 1;
-
-		Point2D local_coor, warped_coor, global_coor;
-		for (int r = 0; r < subset_height; r++)
+		if (!sampleWarped(*instance->tar_subset, *tar_interp, deformation, instance->masked ? instance->ref_subset.get() : nullptr))
 		{
-			for (int c = 0; c < subset_width; c++)
-			{
-				local_coor.x = c - subset_rx;
-				local_coor.y = r - subset_ry;
-				warped_coor = deformation.warp(local_coor);
-				global_coor = instance->tar_subset->center + warped_coor;
-				float sample = tar_interp->compute(global_coor);
-				//same exposure SimplexMatch2D::znssd() already guards against (oc_simplex.cpp):
-				//a tiny perturbation probe around a POI solved close enough to the image
-				//boundary can still push part of the warped subset out of bounds, sampling
-				//BicubicBspline's -1.f sentinel as if it were a real (never-negative) pixel
-				//intensity -- NaN signals "this probe direction can't be evaluated" to the
-				//caller, which must abstain (undefined = true) rather than silently computing
-				//a slope from fabricated data
-				if (sample == BicubicBspline::OUT_OF_BOUNDS
-					&& !(instance->masked && instance->ref_subset->weight(r, c) == 0.f))
-				{
-					return std::numeric_limits<float>::quiet_NaN();
-				}
-				instance->tar_subset->eg_mat(r, c) = sample;
-			}
+			return std::numeric_limits<float>::quiet_NaN(); //this probe direction can't be evaluated, so the caller abstains
 		}
 
 		float tar_mean_norm = instance->masked
@@ -212,9 +188,7 @@ namespace opencorr
 		int subset_rx = subset_radius_x;
 		int subset_ry = subset_radius_y;
 
-		if (poi->result.zncc < 0
-			|| poi->y - subset_ry < 0 || poi->x - subset_rx < 0
-			|| poi->y + subset_ry > ref_img->height - 1 || poi->x + subset_rx > ref_img->width - 1)
+		if (poi->result.zncc < 0 || !subsetFits(*poi, subset_rx, subset_ry, ref_img->width, ref_img->height))
 		{
 			//not computed -- explicit sentinels rather than leaving whatever POI2D::clear()
 			//zero-initialized, or (if this POI2D is being reused across a sequence) a stale
