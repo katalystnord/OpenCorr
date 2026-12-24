@@ -36,6 +36,14 @@ namespace opencorr
 		float sigma; //sigma of the Gaussian applied to the input image at the octave #0
 	};
 
+	//The features of one image. Kept by a caller that matches the image against
+	//several others, so that they are found once.
+	struct SiftFeatures2D
+	{
+		std::vector<cv::KeyPoint> keypoints;
+		cv::Mat descriptors; //one row for each keypoint
+	};
+
 	class SIFT2D : public Feature2D
 	{
 	protected:
@@ -58,7 +66,13 @@ namespace opencorr
 		void setMatching(float matching_ratio);
 
 		void prepare();
-		void compute();
+		void compute(); //find() in both images, then match()
+
+		//The two halves of compute(). The matching draws random numbers from
+		//OpenCV's generator: seed it with cv::setRNGSeed() before either for a
+		//result that can be repeated.
+		void find(const cv::Mat& image, SiftFeatures2D& features) const;
+		void match(const SiftFeatures2D& ref, const SiftFeatures2D& tar);
 
 		void clear(); //clear the queues of matched keypoints
 	};

@@ -12,7 +12,10 @@
  * More information about OpenCorr can be found at https://www.opencorr.org/
  */
 
+#include <algorithm>
+#include <cmath>
 #include <omp.h>
+#include <opencv2/flann.hpp>
  
 #include "oc_sift.h"
 
@@ -59,82 +62,66 @@ namespace opencorr
 
 	void SIFT2D::compute()
 	{
-		//initialization, refer to opencv document for details
-		std::vector<cv::KeyPoint> ref_kp;
-		cv::Mat ref_descriptor;
-		cv::Ptr<cv::SIFT> ref_sift = cv::SIFT::create(
-			sift_config.n_features,
-			sift_config.n_octave_layers,
-			sift_config.contrast_threshold,
-			sift_config.edge_threshold,
-			sift_config.sigma);
-
-		std::vector<cv::KeyPoint> tar_kp;
-		cv::Mat tar_descriptor;
-		cv::Ptr<cv::SIFT> tar_sift = cv::SIFT::create(
-			sift_config.n_features,
-			sift_config.n_octave_layers,
-			sift_config.contrast_threshold,
-			sift_config.edge_threshold,
-			sift_config.sigma);
-
-		//extract features and construct their descriptor
+		SiftFeatures2D ref, tar;
 #pragma omp parallel sections
 		{
 #pragma omp section
-			{
-				ref_sift->detect(*ref_mat, ref_kp);
-				ref_sift->compute(*ref_mat, ref_kp, ref_descriptor);
-			}
+			find(*ref_mat, ref);
 #pragma omp section
-			{
-				tar_sift->detect(*tar_mat, tar_kp);
-				tar_sift->compute(*tar_mat, tar_kp, tar_descriptor);
-			}
+			find(*tar_mat, tar);
 		}
+		match(ref, tar);
+	}
 
+	void SIFT2D::find(const cv::Mat& image, SiftFeatures2D& features) const
+	{
+		features = SiftFeatures2D();
+		if (image.empty()) return;
+
+		//refer to opencv document for details. Detected and described in one call,
+		//because apart each of the two builds the whole image pyramid again
+		cv::SIFT::create(
+			sift_config.n_features,
+			sift_config.n_octave_layers,
+			sift_config.contrast_threshold,
+			sift_config.edge_threshold,
+			sift_config.sigma)->detectAndCompute(image, cv::noArray(), features.keypoints, features.descriptors);
+	}
+
+	void SIFT2D::match(const SiftFeatures2D& ref, const SiftFeatures2D& tar)
+	{
 		//clear the queues of matched keypoints
 		clear();
 
 		//an image with no features (a blank frame, or an Image2D whose cv_mat was never
 		//filled) leaves a descriptor set empty, and FLANN throws on building an index over
-		//nothing: no features is no matches, not an abort
-		if (ref_descriptor.empty() || tar_descriptor.empty()) return;
+		//nothing: no features is no matches, not an abort. The ratio test needs two
+		//neighbours, so a target with a single feature has no matches either
+		if (ref.descriptors.empty() || tar.descriptors.rows < 2) return;
 
-		//match the keypoints in the reference image with those in the target image
-		cv::FlannBasedMatcher matcher;
-		std::vector<std::vector<cv::DMatch>> matches;
-		matcher.knnMatch(ref_descriptor, tar_descriptor, matches, 2);
-
-		//the ratio test needs two neighbours, and a target with one feature returns one;
-		//matches[i] stays aligned with ref_kp[i], so such an entry is skipped, not erased
-
-		//check if the matching ratio is satisfied, then assign the matched keypoints to the queues
-		size_t matches_size = matches.size();
-#pragma omp parallel sections
+		//the two nearest of the target for each of the reference: the same search
+		//cv::FlannBasedMatcher makes, which asks for them one after another on one core
+		cv::flann::Index index(tar.descriptors, cv::flann::KDTreeIndexParams());
+		const int count = ref.descriptors.rows;
+		cv::Mat nearest(count, 2, CV_32S), squared(count, 2, CV_32F);
+		const int block = 256;
+#pragma omp parallel for schedule(dynamic)
+		for (int from = 0; from < count; from += block)
 		{
-#pragma omp section
-			{
-				for (int i = 0; i < matches_size; i++)
-				{
-					if (matches[i].size() == 2 && matches[i][0].distance < matching_ratio * matches[i][1].distance)
-					{
-						Point2D ref_candidate(ref_kp[i].pt.x, ref_kp[i].pt.y);
-						ref_matched_kp.push_back(ref_candidate);
-					}
-				}
-			}
-#pragma omp section
-			{
-				for (int j = 0; j < matches_size; j++)
-				{
-					if (matches[j].size() == 2 && matches[j][0].distance < matching_ratio * matches[j][1].distance)
-					{
-						Point2D tar_candidate(tar_kp[matches[j][0].trainIdx].pt.x, tar_kp[matches[j][0].trainIdx].pt.y);
-						tar_matched_kp.push_back(tar_candidate);
-					}
-				}
-			}
+			const int to = std::min(count, from + block);
+			cv::Mat its_nearest = nearest.rowRange(from, to), its_squared = squared.rowRange(from, to);
+			index.knnSearch(ref.descriptors.rowRange(from, to), its_nearest, its_squared, 2, cv::flann::SearchParams());
+		}
+
+		for (int i = 0; i < count; i++)
+		{
+			//a search that ran out before it had two says so with a negative index
+			if (nearest.at<int>(i, 0) < 0 || nearest.at<int>(i, 1) < 0) continue;
+			if (!(std::sqrt(squared.at<float>(i, 0)) < matching_ratio * std::sqrt(squared.at<float>(i, 1)))) continue;
+			const cv::Point2f& from = ref.keypoints[i].pt;
+			const cv::Point2f& to = tar.keypoints[nearest.at<int>(i, 0)].pt;
+			ref_matched_kp.push_back(Point2D(from.x, from.y));
+			tar_matched_kp.push_back(Point2D(to.x, to.y));
 		}
 	}
 
