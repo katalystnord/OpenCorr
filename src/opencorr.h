@@ -29,6 +29,7 @@
 #include "oc_feature.h"
 #include "oc_feature_affine.h"
 #include "oc_fftcc.h"
+#include "oc_fourier.h"
 #include "oc_gradient.h"
 #include "oc_icgn.h"
 #include "oc_iclm.h"

@@ -15,134 +15,48 @@
 #include <omp.h>
 
 #include "oc_fftcc.h"
+#include "oc_fourier.h"
 
 namespace opencorr
 {
-	//The subsets are laid out row by row, x fastest, so FFTW is given the dimensions slowest
-	//first, and it is x that the spectrum of a real image keeps half of. Until 2026-12-24 they
-	//were given x first: right only where the radii are equal, and with (20, 12) not one of
-	//160 displacements was.
-	std::unique_ptr<FFTW> FFTW::allocate(int subset_radius_x, int subset_radius_y)
+	//The subsets are laid out row by row, x fastest, so the dimensions are given slowest first,
+	//and it is x that the spectrum of a real image keeps half of. Until 2026-12-24 they were
+	//given x first: right only where the radii are equal, and with (20, 12) not one of 160
+	//displacements was.
+	FFTCCBuffers::FFTCCBuffers(const std::vector<int>& dims) : dims(dims)
 	{
-		int width = 2 * subset_radius_x;
-		int height = 2 * subset_radius_y;
-		int buffer_length = height * (subset_radius_x + 1);
-		unsigned int subset_size = width * height;
-
-		std::unique_ptr<FFTW> FFTW_instance = std::make_unique<FFTW>();
-
-		FFTW_instance->ref_freq = (fftwf_complex*)fftw_malloc(sizeof(fftwf_complex) * buffer_length);
-		FFTW_instance->tar_freq = (fftwf_complex*)fftw_malloc(sizeof(fftwf_complex) * buffer_length);
-		FFTW_instance->zncc_freq = (fftwf_complex*)fftw_malloc(sizeof(fftwf_complex) * buffer_length);
-
-		FFTW_instance->ref_subset = new float[subset_size];
-		FFTW_instance->tar_subset = new float[subset_size];
-		FFTW_instance->zncc = new float[subset_size];
-
-#pragma omp critical 
+		size_t size = 1;
+		for (int dim : dims)
 		{
-			FFTW_instance->ref_plan = fftwf_plan_dft_r2c_2d(height, width, FFTW_instance->ref_subset, FFTW_instance->ref_freq, FFTW_ESTIMATE);
-			FFTW_instance->tar_plan = fftwf_plan_dft_r2c_2d(height, width, FFTW_instance->tar_subset, FFTW_instance->tar_freq, FFTW_ESTIMATE);
-			FFTW_instance->zncc_plan = fftwf_plan_dft_c2r_2d(height, width, FFTW_instance->zncc_freq, FFTW_instance->zncc, FFTW_ESTIMATE);
+			size *= dim;
 		}
+		const size_t half_size = size / dims.back() * (dims.back() / 2 + 1);
 
-		return FFTW_instance;
+		ref_subset.resize(size);
+		tar_subset.resize(size);
+		zncc.resize(size);
+		ref_freq.resize(half_size);
+		tar_freq.resize(half_size);
 	}
 
-	std::unique_ptr<FFTW> FFTW::allocate(int subset_radius_x, int subset_radius_y, int subset_radius_z)
+	void FFTCCBuffers::correlate()
 	{
-		int dim_x = 2 * subset_radius_x;
-		int dim_y = 2 * subset_radius_y;
-		int dim_z = 2 * subset_radius_z;
-		int buffer_length = dim_z * dim_y * (subset_radius_x + 1);
-		unsigned int subset_size = dim_x * dim_y * dim_z;
+		fourier(dims, ref_subset.data(), ref_freq.data());
+		fourier(dims, tar_subset.data(), tar_freq.data());
 
-		std::unique_ptr<FFTW> FFTW_instance = std::make_unique<FFTW>();
-
-		FFTW_instance->ref_freq = (fftwf_complex*)fftw_malloc(sizeof(fftwf_complex) * buffer_length);
-		FFTW_instance->tar_freq = (fftwf_complex*)fftw_malloc(sizeof(fftwf_complex) * buffer_length);
-		FFTW_instance->zncc_freq = (fftwf_complex*)fftw_malloc(sizeof(fftwf_complex) * buffer_length);
-
-		FFTW_instance->ref_subset = new float[subset_size];
-		FFTW_instance->tar_subset = new float[subset_size];
-		FFTW_instance->zncc = new float[subset_size];
-
-#pragma omp critical 
+		//conj(ref) * tar, written out: std::complex's own product checks for infinities
+		for (size_t n = 0; n < ref_freq.size(); n++)
 		{
-			FFTW_instance->ref_plan = fftwf_plan_dft_r2c_3d(dim_z, dim_y, dim_x, FFTW_instance->ref_subset, FFTW_instance->ref_freq, FFTW_ESTIMATE);
-			FFTW_instance->tar_plan = fftwf_plan_dft_r2c_3d(dim_z, dim_y, dim_x, FFTW_instance->tar_subset, FFTW_instance->tar_freq, FFTW_ESTIMATE);
-			FFTW_instance->zncc_plan = fftwf_plan_dft_c2r_3d(dim_z, dim_y, dim_x, FFTW_instance->zncc_freq, FFTW_instance->zncc, FFTW_ESTIMATE);
+			const std::complex<float> a = ref_freq[n];
+			const std::complex<float> b = tar_freq[n];
+			ref_freq[n] = { a.real() * b.real() + a.imag() * b.imag(), a.real() * b.imag() - a.imag() * b.real() };
 		}
 
-		return FFTW_instance;
-	}
-
-	void FFTW::release(std::unique_ptr<FFTW>& instance)
-	{
-		delete[] instance->ref_subset;
-		delete[] instance->tar_subset;
-		delete[] instance->zncc;
-		fftw_free(instance->ref_freq);
-		fftw_free(instance->tar_freq);
-		fftw_free(instance->zncc_freq);
-		fftwf_destroy_plan(instance->ref_plan);
-		fftwf_destroy_plan(instance->tar_plan);
-		fftwf_destroy_plan(instance->zncc_plan);
-	}
-
-	void FFTW::update(std::unique_ptr<FFTW>& instance, int subset_radius_x, int subset_radius_y)
-	{
-		release(instance);
-
-		int width = 2 * subset_radius_x;
-		int height = 2 * subset_radius_y;
-		int buffer_length = height * (subset_radius_x + 1);
-		unsigned int subset_size = width * height;
-
-		instance->ref_freq = (fftwf_complex*)fftw_malloc(sizeof(fftwf_complex) * buffer_length);
-		instance->tar_freq = (fftwf_complex*)fftw_malloc(sizeof(fftwf_complex) * buffer_length);
-		instance->zncc_freq = (fftwf_complex*)fftw_malloc(sizeof(fftwf_complex) * buffer_length);
-
-		instance->ref_subset = new float[subset_size];
-		instance->tar_subset = new float[subset_size];
-		instance->zncc = new float[subset_size];
-
-#pragma omp critical 
-		{
-			instance->ref_plan = fftwf_plan_dft_r2c_2d(height, width, instance->ref_subset, instance->ref_freq, FFTW_ESTIMATE);
-			instance->tar_plan = fftwf_plan_dft_r2c_2d(height, width, instance->tar_subset, instance->tar_freq, FFTW_ESTIMATE);
-			instance->zncc_plan = fftwf_plan_dft_c2r_2d(height, width, instance->zncc_freq, instance->zncc, FFTW_ESTIMATE);
-		}
-	}
-
-	void FFTW::update(std::unique_ptr<FFTW>& instance, int subset_radius_x, int subset_radius_y, int subset_radius_z)
-	{
-		release(instance);
-
-		int dim_x = 2 * subset_radius_x;
-		int dim_y = 2 * subset_radius_y;
-		int dim_z = 2 * subset_radius_z;
-		int buffer_length = dim_z * dim_y * (subset_radius_x + 1);
-		unsigned int subset_size = dim_x * dim_y * dim_z;
-
-		instance->ref_freq = (fftwf_complex*)fftw_malloc(sizeof(fftwf_complex) * buffer_length);
-		instance->tar_freq = (fftwf_complex*)fftw_malloc(sizeof(fftwf_complex) * buffer_length);
-		instance->zncc_freq = (fftwf_complex*)fftw_malloc(sizeof(fftwf_complex) * buffer_length);
-
-		instance->ref_subset = new float[subset_size];
-		instance->tar_subset = new float[subset_size];
-		instance->zncc = new float[subset_size];
-
-#pragma omp critical 
-		{
-			instance->ref_plan = fftwf_plan_dft_r2c_3d(dim_z, dim_y, dim_x, instance->ref_subset, instance->ref_freq, FFTW_ESTIMATE);
-			instance->tar_plan = fftwf_plan_dft_r2c_3d(dim_z, dim_y, dim_x, instance->tar_subset, instance->tar_freq, FFTW_ESTIMATE);
-			instance->zncc_plan = fftwf_plan_dft_c2r_3d(dim_z, dim_y, dim_x, instance->zncc_freq, instance->zncc, FFTW_ESTIMATE);
-		}
+		inverseFourier(dims, ref_freq.data(), zncc.data());
 	}
 
 	//FFT accelerated cross correlation 2D
-	std::unique_ptr<FFTW>& FFTCC2D::getInstance(int tid)
+	FFTCCBuffers& FFTCC2D::getInstance(int tid)
 	{
 		if (tid >= (int)instance_pool.size())
 		{
@@ -158,30 +72,17 @@ namespace opencorr
 		this->subset_radius_y = subset_radius_y;
 		this->thread_number = thread_number;
 
-		instance_pool.resize(thread_number);
-#pragma omp parallel for
-		for (int i = 0; i < thread_number; i++)
-		{
-			instance_pool[i] = FFTW::allocate(subset_radius_x, subset_radius_y);
-		}
+		instance_pool.assign(thread_number, FFTCCBuffers({ 2 * subset_radius_y, 2 * subset_radius_x }));
 	}
 
-	FFTCC2D::~FFTCC2D()
-	{
-		for (auto& instance : instance_pool)
-		{
-			FFTW::release(instance);
-			instance.reset();
-		}
-		std::vector<std::unique_ptr<FFTW >>().swap(instance_pool);
-	}
+	FFTCC2D::~FFTCC2D() {}
 
 	void FFTCC2D::prepare() {}
 
 	void FFTCC2D::compute(POI2D* poi)
 	{
 		//set instance w.r.t. thread id 
-		std::unique_ptr<FFTW>& fftcc = getInstance(omp_get_thread_num());
+		FFTCCBuffers& fftcc = getInstance(omp_get_thread_num());
 
 		int subset_width = subset_radius_x * 2;
 		int subset_height = subset_radius_y * 2;
@@ -245,13 +146,13 @@ namespace opencorr
 				//fill reference subset
 				Point2D ref_point(poi->x + c - subset_radius_x, poi->y + r - subset_radius_y);
 				float value = ref_img->eg_mat((int)ref_point.y, (int)ref_point.x);
-				fftcc->ref_subset[r * subset_width + c] = value;
+				fftcc.ref_subset[r * subset_width + c] = value;
 				ref_mean += w * value;
 
 				//fill the target subset with initial guess of displacement
 				Point2D tar_point = ref_point + initial_displacement;
 				value = tar_img->eg_mat((int)tar_point.y, (int)tar_point.x);
-				fftcc->tar_subset[r * subset_width + c] = value;
+				fftcc.tar_subset[r * subset_width + c] = value;
 				tar_mean += w * value;
 			}
 		}
@@ -261,37 +162,27 @@ namespace opencorr
 		//zero-mean operation of gray-scale values in the two subsets
 		for (int i = 0; i < subset_size; i++)
 		{
-			fftcc->ref_subset[i] -= ref_mean;
-			fftcc->tar_subset[i] -= tar_mean;
+			fftcc.ref_subset[i] -= ref_mean;
+			fftcc.tar_subset[i] -= tar_mean;
 			if (masked)
 			{
-				fftcc->ref_subset[i] *= weight[i];
-				fftcc->tar_subset[i] *= weight[i];
+				fftcc.ref_subset[i] *= weight[i];
+				fftcc.tar_subset[i] *= weight[i];
 			}
-			ref_norm += fftcc->ref_subset[i] * fftcc->ref_subset[i];
-			tar_norm += fftcc->tar_subset[i] * fftcc->tar_subset[i];
+			ref_norm += fftcc.ref_subset[i] * fftcc.ref_subset[i];
+			tar_norm += fftcc.tar_subset[i] * fftcc.tar_subset[i];
 		}
 
-		fftwf_execute(fftcc->ref_plan);
-		fftwf_execute(fftcc->tar_plan);
-
-		int buffer_length = subset_height * (subset_radius_x + 1);
-		for (int n = 0; n < buffer_length; n++)
-		{
-			fftcc->zncc_freq[n][0] = (fftcc->ref_freq[n][0] * fftcc->tar_freq[n][0]) + (fftcc->ref_freq[n][1] * fftcc->tar_freq[n][1]);
-			fftcc->zncc_freq[n][1] = (fftcc->ref_freq[n][0] * fftcc->tar_freq[n][1]) - (fftcc->ref_freq[n][1] * fftcc->tar_freq[n][0]);
-		}
-
-		fftwf_execute(fftcc->zncc_plan);
+		fftcc.correlate();
 
 		//search for max ZCC
 		float max_zncc = -2.f;
 		int max_zncc_index = 0;
 		for (int i = 0; i < subset_size; i++)
 		{
-			if (fftcc->zncc[i] > max_zncc)
+			if (fftcc.zncc[i] > max_zncc)
 			{
-				max_zncc = fftcc->zncc[i];
+				max_zncc = fftcc.zncc[i];
 				max_zncc_index = i;
 			}
 		}
@@ -329,7 +220,7 @@ namespace opencorr
 
 
 	//FFT accelerated cross correlation 3D
-	std::unique_ptr<FFTW>& FFTCC3D::getInstance(int tid)
+	FFTCCBuffers& FFTCC3D::getInstance(int tid)
 	{
 		if (tid >= (int)instance_pool.size())
 		{
@@ -346,30 +237,17 @@ namespace opencorr
 		this->subset_radius_z = subset_radius_z;
 		this->thread_number = thread_number;
 
-		instance_pool.resize(thread_number);
-#pragma omp parallel for
-		for (int i = 0; i < thread_number; i++)
-		{
-			instance_pool[i] = FFTW::allocate(subset_radius_x, subset_radius_y, subset_radius_z);
-		}
+		instance_pool.assign(thread_number, FFTCCBuffers({ 2 * subset_radius_z, 2 * subset_radius_y, 2 * subset_radius_x }));
 	}
 
-	FFTCC3D::~FFTCC3D()
-	{
-		for (auto& instance : instance_pool)
-		{
-			FFTW::release(instance);
-			instance.reset();
-		}
-		std::vector<std::unique_ptr<FFTW>>().swap(instance_pool);
-	}
+	FFTCC3D::~FFTCC3D() {}
 
 	void FFTCC3D::prepare() {}
 
 	void FFTCC3D::compute(POI3D* poi)
 	{
 		//set instance w.r.t. thread id 
-		std::unique_ptr<FFTW>& fftcc = getInstance(omp_get_thread_num());
+		FFTCCBuffers& fftcc = getInstance(omp_get_thread_num());
 
 		int subset_dim_x = subset_radius_x * 2;
 		int subset_dim_y = subset_radius_y * 2;
@@ -407,13 +285,13 @@ namespace opencorr
 					//fill the reference subset
 					Point3D ref_point(poi->x + k - subset_radius_x, poi->y + j - subset_radius_y, poi->z + i - subset_radius_z);
 					float value = ref_img->vol_mat[(int)ref_point.z][(int)ref_point.y][(int)ref_point.x];
-					fftcc->ref_subset[(i * subset_dim_y + j) * subset_dim_x + k] = value;
+					fftcc.ref_subset[(i * subset_dim_y + j) * subset_dim_x + k] = value;
 					ref_mean += value;
 
 					//fill the target subset with initial guess of displacement
 					Point3D tar_point = ref_point + initial_displacement;
 					value = tar_img->vol_mat[(int)tar_point.z][(int)tar_point.y][(int)tar_point.x];
-					fftcc->tar_subset[(i * subset_dim_y + j) * subset_dim_x + k] = value;
+					fftcc.tar_subset[(i * subset_dim_y + j) * subset_dim_x + k] = value;
 					tar_mean += value;
 				}
 			}
@@ -424,32 +302,22 @@ namespace opencorr
 		//zero-mean operation of gray-scale values in the two subsets
 		for (int i = 0; i < subset_size; i++)
 		{
-			fftcc->ref_subset[i] -= ref_mean;
-			fftcc->tar_subset[i] -= tar_mean;
-			ref_norm += fftcc->ref_subset[i] * fftcc->ref_subset[i];
-			tar_norm += fftcc->tar_subset[i] * fftcc->tar_subset[i];
+			fftcc.ref_subset[i] -= ref_mean;
+			fftcc.tar_subset[i] -= tar_mean;
+			ref_norm += fftcc.ref_subset[i] * fftcc.ref_subset[i];
+			tar_norm += fftcc.tar_subset[i] * fftcc.tar_subset[i];
 		}
 
-		fftwf_execute(fftcc->ref_plan);
-		fftwf_execute(fftcc->tar_plan);
-
-		unsigned int buffer_length = subset_dim_z * subset_dim_y * (subset_radius_x + 1);
-		for (unsigned int n = 0; n < buffer_length; n++)
-		{
-			fftcc->zncc_freq[n][0] = (fftcc->ref_freq[n][0] * fftcc->tar_freq[n][0]) + (fftcc->ref_freq[n][1] * fftcc->tar_freq[n][1]);
-			fftcc->zncc_freq[n][1] = (fftcc->ref_freq[n][0] * fftcc->tar_freq[n][1]) - (fftcc->ref_freq[n][1] * fftcc->tar_freq[n][0]);
-		}
-
-		fftwf_execute(fftcc->zncc_plan);
+		fftcc.correlate();
 
 		//search for max ZCC
 		float max_zncc = -2.f;
 		int max_zncc_index = 0;
 		for (int i = 0; i < subset_size; i++)
 		{
-			if (fftcc->zncc[i] > max_zncc)
+			if (fftcc.zncc[i] > max_zncc)
 			{
-				max_zncc = fftcc->zncc[i];
+				max_zncc = fftcc.zncc[i];
 				max_zncc_index = i;
 			}
 		}

@@ -80,6 +80,11 @@ target_include_directories(opencorr PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/deps/nanoflann
 )
 
+# PRIVATE: only oc_fourier.cpp includes it, and its programs need not have it.
+target_include_directories(opencorr PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/deps/pocketfft
+)
+
 # PUBLIC, not PRIVATE: oc_cine.h only forward-declares hypercine::HyperCine so
 # normal consumers never need this, but a downstream consumer (SurView) reaching
 # for cine metadata Cine2D's minimal API doesn't expose (frame rate, trigger time,
@@ -99,9 +104,6 @@ target_link_libraries(opencorr PUBLIC
     ${OpenCV_LIBS}
     Eigen3::Eigen
     OpenMP::OpenMP_CXX
-    fftw3
-    fftw3f
-    fftw3l
 )
 
 option(OPENCORR_BUILD_SMOKE_TEST "Build local build-verification smoke tests (*_smoke_test.cpp)" OFF)
