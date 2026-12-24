@@ -23,6 +23,13 @@
  12. A point outside a map was written into another place in it.
  13. Gradient2D4 went on using the last image's gradient; PhaseCorrelation2D was fully
      confident about two blank images; a small volume crashed.
+
+ The last three were right already, and nothing tested them; changing the code
+ showed it. 14: the six strains of a volume. 15: how near its sides a
+ subset may come.
+ 16: a stereo point with one poor match.
+ Case 15 does not notice ICGN3D1's own check of a far side being dropped: the spline
+ refuses the same points, only later.
 */
 
 #include <clocale>
@@ -495,6 +502,93 @@ namespace
 		std::remove(path.c_str());
 	}
 
+	void strains3D()
+	{
+		//every gradient its own, so that no two terms can stand in for each other
+		const float g[3][3] = { { 0.011f, 0.002f, -0.003f }, { 0.005f, -0.013f, 0.007f }, { -0.017f, 0.019f, 0.023f } };
+		std::vector<POI3D> q;
+		for (int z = 0; z < 5; z++)
+			for (int y = 0; y < 5; y++)
+				for (int x = 0; x < 5; x++)
+				{
+					POI3D p(10 * x, 10 * y, 10 * z);
+					p.deformation.u = g[0][0] * p.x + g[0][1] * p.y + g[0][2] * p.z;
+					p.deformation.v = g[1][0] * p.x + g[1][1] * p.y + g[1][2] * p.z;
+					p.deformation.w = g[2][0] * p.x + g[2][1] * p.y + g[2][2] * p.z;
+					p.result.zncc = 1.f;
+					q.push_back(p);
+				}
+		for (int form : { 1, 2 })
+		{
+			Strain strain(25.f, 10, 2);
+			strain.setApproximation(form);
+			strain.prepare(q);
+			strain.compute(q);
+			const StrainVector3D& e = q[62].strain;
+			const float found[6] = { e.exx, e.eyy, e.ezz, e.exy, e.eyz, e.ezx };
+			const int of[6][2] = { { 0, 0 }, { 1, 1 }, { 2, 2 }, { 0, 1 }, { 1, 2 }, { 2, 0 } };
+			float worst = 0.f;
+			for (int k = 0; k < 6; k++)
+			{
+				const int i = of[k][0], j = of[k][1];
+				float expected = 0.5f * (g[i][j] + g[j][i]);
+				if (form == 2)
+					for (int m = 0; m < 3; m++) expected += 0.5f * g[m][i] * g[m][j];
+				worst = std::max(worst, std::fabs(found[k] - expected));
+			}
+			check(worst < 2e-6f, "14. all six strains of a volume, " + std::string(form == 1 ? "linear" : "Green-Lagrange") + ": worst " + std::to_string(worst));
+		}
+	}
+
+	void volumeSides()
+	{
+		//Sides and radii all different. The spline needs a voxel beyond the subset at the
+		//near sides and two at the far ones; from there on, out past the volume itself,
+		//every place is refused.
+		Image3D ref = volume(50, 46, 42, blobs(900, 50, 46, 42, 8), 0, 0, 0);
+		ICGN3D1 icgn(8, 7, 6, 0.001f, 20, 2);
+		icgn.setImages(ref, ref);
+		icgn.prepare();
+		const float low[3] = { 9, 8, 7 }, high[3] = { 39, 36, 33 };
+		bool fits = true, refused = true;
+		for (int axis = 0; axis < 3; axis++)
+			for (int end = 0; end < 2; end++)
+				for (int beyond = 0; beyond < 14; beyond++)
+				{
+					float at[3] = { 25, 23, 21 };
+					at[axis] = end ? high[axis] + beyond : low[axis] - beyond;
+					POI3D p(at[0], at[1], at[2]);
+					icgn.compute(&p);
+					const bool out = p.result.zncc == (float)STATUS_INVALID_SUBSET_OR_GUESS;
+					if (beyond) refused = refused && out;
+					else fits = fits && !out;
+				}
+		check(fits && refused, "15. a subset fits up to the last voxels the spline can use, and nowhere beyond, on all six sides");
+		ref.release();
+	}
+
+	void stereoMatches()
+	{
+		std::vector<POI2DS> q;
+		for (int i = 0; i < 25; i++)
+		{
+			POI2DS p(10 * (i % 5), 10 * (i / 5));
+			p.ref_coor = Point3D(p.x, p.y, 0.f);
+			p.deformation.u = 0.01f * p.x;
+			p.result.r1r2_zncc = p.result.r1t1_zncc = p.result.r1t2_zncc = 1.f;
+			p.strain.exx = 77.f;
+			q.push_back(p);
+		}
+		q[11].result.r1r2_zncc = 0.5f;
+		q[12].result.r1t1_zncc = 0.5f;
+		q[13].result.r1t2_zncc = 0.5f;
+		Strain strain(25.f, 5, 2);
+		strain.prepare(q);
+		strain.compute(q);
+		check(std::fabs(q[7].strain.exx - 0.01f) < 1e-5f && q[11].strain.exx == 77.f && q[12].strain.exx == 77.f && q[13].strain.exx == 77.f,
+			"16. no strain where any one of a stereo point's three matches is poor");
+	}
+
 	void rest()
 	{
 		Image2D a(40, 40), b(40, 40);
@@ -526,7 +620,7 @@ namespace
 int main(int argc, char** argv)
 {
 	const std::vector<std::function<void()>> cases = { fftRadii, fftBounds, betweenVoxels, minusOne, speckleSums, features, cracks,
-		features3D, cines, volumes, tables, maps, rest };
+		features3D, cines, volumes, tables, maps, rest, strains3D, volumeSides, stereoMatches };
 	const int only = argc > 1 ? std::atoi(argv[1]) : 0;
 	for (int i = 0; i < (int)cases.size(); i++)
 	{
