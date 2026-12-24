@@ -137,9 +137,6 @@ namespace opencorr
 		float min_valid_share = kDefaultMinValidShare;
 		void setValidPixels(const ValidPixelMask2D* mask, float min_valid_share = kDefaultMinValidShare);
 
-		//true if a mask is set and the subset centred on (x, y) reaches an invalid pixel
-		bool subsetIsMasked(int x, int y, int radius_x, int radius_y) const;
-
 		//Fills `ref_subset`'s weight from the mask, at the subset's current centre, and says
 		//through `masked` whether the mask reaches it at all. A subset it does not reach goes
 		//down the solver's unmasked path untouched, so a mask changes nothing away from what

@@ -8,7 +8,8 @@
   3. ICGN3D1 was wrong by the fraction at a point between voxels.
   4. Points were refused where a volume holds -1, the mark for "off the image" then.
   5. The speckle quality maps were sums in float: far from the first corner they were
-     noise, and sums of squares below zero.
+     noise, and sums of squares below zero. Along every edge of the picture the mean
+     gradient counted the outermost pixels in its sum and not in its number.
   6. FeatureAffine2D/3D solved from features all in a line (in 3D, a plane), and from
      pairs that have nothing to do with each other.
   7. CrackResidual2D reported cracks where nothing had been measured.
@@ -223,6 +224,16 @@ namespace
 				worst = std::max(worst, std::fabs(quality.sssigMap()(y, x) - sum) / sum);
 			}
 		check(worst < 1e-3, "5. a faint patch far from the first corner: worst " + std::to_string(worst) + " of its own value");
+
+		//an even slope has one mean gradient, in the corners as in the middle
+		Image2D slope(60, 50);
+		for (int y = 0; y < 50; y++)
+			for (int x = 0; x < 60; x++) slope.cv_mat.at<uchar>(y, x) = uchar(x + 2 * y);
+		cv::cv2eigen(slope.cv_mat, slope.eg_mat);
+		quality.computeGradientMaps(slope);
+		const float least = quality.migMap().minCoeff(), most = quality.migMap().maxCoeff();
+		check(std::fabs(least - std::sqrt(5.f)) < 1e-3f && std::fabs(most - std::sqrt(5.f)) < 1e-3f,
+			"5. the mean gradient of an even slope is the same everywhere: " + std::to_string(least) + " to " + std::to_string(most));
 	}
 
 	void features()
@@ -268,6 +279,54 @@ namespace
 			accepted += affine(any, other, Point2D(50, 50)).result.zncc >= 0.f;
 		}
 		check(accepted <= 2, "6. nor do pairs picked at random: " + std::to_string(accepted) + " of 50");
+
+		//Away from the origin, every term its own, and a fifth of the pairs wrong. A run over
+		//a queue, which is how they are used.
+		std::vector<Point3D> from, to;
+		for (int i = 0; i < 300; i++)
+		{
+			const Point3D p(40 + 20 * u(rng), 60 + 20 * u(rng), 80 + 20 * u(rng));
+			const float x = p.x - 50, y = p.y - 70, z = p.z - 90;
+			from.push_back(p);
+			to.push_back(Point3D(p.x + 1.5f + 0.01f * x + 0.02f * y - 0.03f * z, p.y - 2.5f + 0.04f * x - 0.05f * y + 0.06f * z,
+				p.z + 3.5f - 0.07f * x + 0.08f * y + 0.09f * z));
+			if (i % 5 == 0) to.back() = Point3D(100 * u(rng), 100 * u(rng), 100 * u(rng));
+		}
+		FeatureAffine3D fit3(8, 8, 8, 2);
+		fit3.setRandomSeed(5);
+		fit3.setKeypointPair(from, to);
+		fit3.prepare();
+		std::vector<POI3D> q3 = { POI3D(50, 70, 90), POI3D(52, 70, 90), POI3D(150, 170, 190) };
+		fit3.compute(q3);
+		const DeformationVector3D& d = q3[0].deformation;
+		const float expected[12] = { 1.5f, 0.01f, 0.02f, -0.03f, -2.5f, 0.04f, -0.05f, 0.06f, 3.5f, -0.07f, 0.08f, 0.09f };
+		const float found[12] = { d.u, d.ux, d.uy, d.uz, d.v, d.vx, d.vy, d.vz, d.w, d.wx, d.wy, d.wz };
+		float worst = std::max(std::fabs(q3[1].deformation.u - 1.52f), std::fabs(q3[1].deformation.w - 3.36f));
+		for (int i = 0; i < 12; i++) worst = std::max(worst, std::fabs(found[i] - expected[i]));
+		check(worst < 1e-2f && q3[0].result.zncc == 0.f, "6. all twelve terms in 3D: worst " + std::to_string(worst));
+
+		//a subset that takes its size from the features: they reach 9 left, 14 right, 6 up
+		//and 11 down
+		std::vector<Point2D> r, t;
+		for (const Point2D& o : { Point2D(-9, 2), Point2D(14, -3), Point2D(4, -6), Point2D(-2, 11), Point2D(5, 5), Point2D(-5, -4), Point2D(8, 3), Point2D(-3, 1) })
+		{
+			r.push_back(Point2D(100 + o.x, 80 + o.y));
+			t.push_back(Point2D(102 + o.x, 79 + o.y));
+		}
+		Image2D blank(200, 160);
+		FeatureAffine2D own(16, 16, 2);
+		own.setRandomSeed(5);
+		own.setImages(blank, blank);
+		own.setSelfAdaptive(true);
+		own.setSubsetAdjustment(8, 5);
+		own.setKeypointPair(r, t);
+		own.prepare();
+		std::vector<POI2D> q2 = { POI2D(100, 80), POI2D(120, 80) };
+		own.compute(q2);
+		check(q2[0].subset_radius.x == 14 && q2[0].subset_radius.y == 11 && std::fabs(q2[0].deformation.u - 2.f) < 1e-3f,
+			"6. a subset that takes its size from its features");
+		check(q2[1].x == 102 && q2[1].y == 82 && q2[1].subset_radius.x == 11 && q2[1].subset_radius.y == 8,
+			"6. and is moved onto them where they lie to one side");
 	}
 
 	void cracks()

@@ -100,7 +100,7 @@ namespace opencorr
 				//all source pixels with row < r and col < c) for O(1) windowed-sum queries,
 				//avoiding a naive O(window_area) sum per pixel over a potentially
 				//megapixel-sized map
-				integral_mag(r + 1, c + 1) = mag + integral_mag(r, c + 1) + integral_mag(r + 1, c) - integral_mag(r, c);
+				integral_mag(r + 1, c + 1) = (is_valid ? mag : 0.0) + integral_mag(r, c + 1) + integral_mag(r + 1, c) - integral_mag(r, c);
 				integral_sq(r + 1, c + 1) = mag * mag + integral_sq(r, c + 1) + integral_sq(r + 1, c) - integral_sq(r, c);
 				integral_valid(r + 1, c + 1) = (is_valid ? 1.0 : 0.0) + integral_valid(r, c + 1) + integral_valid(r + 1, c) - integral_valid(r, c);
 
@@ -124,11 +124,10 @@ namespace opencorr
 			{
 				int c0 = std::max(0, c - window_radius), c1 = std::min(width - 1, c + window_radius);
 				double window_valid_count = windowSum(integral_valid, r0, r1, c0, c1);
-				//fall back to the raw (bounds-clamped) window area if no pixel in this window
-				//has real gradient data -- only reachable for a small image where the whole
-				//window sits inside the 2px stencil border
-				double denom = window_valid_count > 0.0 ? window_valid_count : (double)(r1 - r0 + 1) * (double)(c1 - c0 + 1);
-				mig_map(r, c) = (float)(windowSum(integral_mag, r0, r1, c0, c1) / denom);
+				//The same pixels in the sum as in the count: the border's own half gradients
+				//in the first alone read a third high along every edge. A window with no
+				//gradient in it at all (radius 1 in a corner) has a mean of 0.
+				mig_map(r, c) = window_valid_count > 0.0 ? (float)(windowSum(integral_mag, r0, r1, c0, c1) / window_valid_count) : 0.f;
 				sssig_map(r, c) = (float)windowSum(integral_sq, r0, r1, c0, c1); //sum, not mean -- matches SSSIG's definition
 			}
 		}

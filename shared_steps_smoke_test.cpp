@@ -11,6 +11,8 @@
  2. RegionFit2D/3D on points all along one line solved for a gradient across it
     as well, out of rounding. That gradient is now zero, and the displacement
     still follows the line. Strain refuses such points, as before.
+ 3. The one test of whether a subset lies in its image, at the last pixel it may
+    reach on every side and a hundredth beyond, with sides all of different length.
 */
 
 #include <algorithm>
@@ -144,6 +146,12 @@ int main()
 		untouched.strain.exx = 77.f;
 		strain.compute(&untouched, line);
 		check(untouched.strain.exx == 77.f, "2. and no strain is made of a line");
+	}
+	{ //3
+		auto fits = [](float x, float y) { return subsetFits(Point2D(x, y), 7, 4, 50, 30); };
+		check(fits(7, 4) && fits(42, 25) && fits(7, 25) && fits(42, 4) && fits(20.5f, 11.25f), "3. a subset reaching the last pixel of its image fits");
+		check(!fits(6.99f, 11) && !fits(42.01f, 11) && !fits(20, 3.99f) && !fits(20, 25.01f), "3. and one reaching beyond it does not");
+		check(!fits(nowhere, 11) && !fits(20, nowhere), "3. nor one that has no place");
 	}
 	printf("%d failure(s)\n", failures);
 	return failures == 0 ? 0 : 1;

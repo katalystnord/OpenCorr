@@ -42,12 +42,6 @@ namespace opencorr
 		this->min_valid_share = min_valid_share;
 	}
 
-	bool DIC::subsetIsMasked(int x, int y, int radius_x, int radius_y) const
-	{
-		return valid_pixels != nullptr
-			&& valid_pixels->validCount(x, y, radius_x, radius_y) < (2 * radius_x + 1) * (2 * radius_y + 1);
-	}
-
 	bool DIC::canStart(POI2D* poi, int radius_x, int radius_y) const
 	{
 		if (poi->result.zncc < 0)
