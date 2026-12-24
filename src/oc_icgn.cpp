@@ -1428,6 +1428,12 @@ namespace opencorr
 		int subset_dim_y = 2 * subset_ry + 1;
 		int subset_dim_z = 2 * subset_rz + 1;
 
+		//The reference is read voxel by voxel, so a point between voxels is measured at the voxel
+		//it falls in, and the answer carried to the point by its own gradient. Warping the target
+		//from the point itself, as this did, put the answer wrong by the fraction.
+		const Point3D voxel((float)(int)poi->x, (float)(int)poi->y, (float)(int)poi->z);
+		const Point3D off(poi->x - voxel.x, poi->y - voxel.y, poi->z - voxel.z);
+
 		//set reference subset
 		icgn->ref_subset->center = (Point3D)*poi;
 		icgn->ref_subset->fill(ref_img);
@@ -1488,12 +1494,17 @@ namespace opencorr
 		}
 
 		//set target subset
-		icgn->tar_subset->center = (Point3D)*poi;
+		icgn->tar_subset->center = voxel;
 
 		//get initial guess
 		Deformation3D1 p_initial(poi->deformation.u, poi->deformation.ux, poi->deformation.uy, poi->deformation.uz,
 			poi->deformation.v, poi->deformation.vx, poi->deformation.vy, poi->deformation.vz,
 			poi->deformation.w, poi->deformation.wx, poi->deformation.wy, poi->deformation.wz);
+
+		const DeformationVector3D guess = poi->deformation;
+		p_initial.u -= p_initial.ux * off.x + p_initial.uy * off.y + p_initial.uz * off.z;
+		p_initial.v -= p_initial.vx * off.x + p_initial.vy * off.y + p_initial.vz * off.z;
+		p_initial.w -= p_initial.wx * off.x + p_initial.wy * off.y + p_initial.wz * off.z;
 
 		//IC-GN iteration
 		int iteration_counter = 0; //initialize iteration counter
@@ -1600,23 +1611,23 @@ namespace opencorr
 		} while (iteration_counter < stop_condition && dp_norm_max >= conv_criterion);
 
 		//store the final results
-		poi->deformation.u = p_current.u;
+		poi->deformation.u = p_current.u + p_current.ux * off.x + p_current.uy * off.y + p_current.uz * off.z;
 		poi->deformation.ux = p_current.ux;
 		poi->deformation.uy = p_current.uy;
 		poi->deformation.uz = p_current.uz;
-		poi->deformation.v = p_current.v;
+		poi->deformation.v = p_current.v + p_current.vx * off.x + p_current.vy * off.y + p_current.vz * off.z;
 		poi->deformation.vx = p_current.vx;
 		poi->deformation.vy = p_current.vy;
 		poi->deformation.vz = p_current.vz;
-		poi->deformation.w = p_current.w;
+		poi->deformation.w = p_current.w + p_current.wx * off.x + p_current.wy * off.y + p_current.wz * off.z;
 		poi->deformation.wx = p_current.wx;
 		poi->deformation.wy = p_current.wy;
 		poi->deformation.wz = p_current.wz;
 
 		//save the parameters for output
-		poi->result.u0 = p_initial.u;
-		poi->result.v0 = p_initial.v;
-		poi->result.w0 = p_initial.w;
+		poi->result.u0 = guess.u;
+		poi->result.v0 = guess.v;
+		poi->result.w0 = guess.w;
 		poi->result.zncc = 0.5f * (2 - znssd);
 		poi->result.iteration = (float)iteration_counter;
 		poi->result.convergence = dp_norm_max;

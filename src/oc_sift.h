@@ -198,8 +198,7 @@ namespace opencorr
 	bool sortByRefIdx(const KeypointChecker& kc1, const KeypointChecker& kc2);
 	bool sortByTarIdx(const KeypointChecker& kc1, const KeypointChecker& kc2);
 
-	int mirrorLow(int x, int y); //deal the case that the index crosses the lower boundary 
-	int mirrorHigh(int x, int y); //deal the case that the index crosses the higher boundary 
+	int mirrored(int index, int length); //an index beyond either end, folded back inside
 
 }//namespace opencorr
 

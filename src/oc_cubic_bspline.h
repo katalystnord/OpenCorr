@@ -91,8 +91,7 @@ namespace opencorr
 		};
 
 	public:
-		//see BicubicBspline::OUT_OF_BOUNDS above -- same convention, 3D counterpart
-		static constexpr float OUT_OF_BOUNDS = -1.f;
+		static constexpr float OUT_OF_BOUNDS = Interpolation2D::OUT_OF_BOUNDS;
 
 		TricubicBspline(Image3D& image);
 		~TricubicBspline();

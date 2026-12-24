@@ -110,10 +110,11 @@ namespace opencorr
 
 				Point3D query_point((float)x, (float)y, 0.f);
 
-				//search the neighbor POIs in a subregion of given radius, falling back to KNN
-				//if too few are found -- same two-step pattern as Strain::compute()
-				const std::vector<uint32_t> neighbor_idx = neighbor_search->around(query_point, search_radius, neighbor_number_min);
-				const int neighbor_num = (int)neighbor_idx.size();
+				//Only the POIs in reach. Taking the nearest ones instead, however far, carried the
+				//fit out to where nothing was measured and reported the error of that as a crack:
+				//57 gray levels at 20 to 40 px beyond the last point of a smooth field.
+				std::vector<nanoflann::ResultItem<uint32_t, float>> matches;
+				const int neighbor_num = neighbor_search->radiusSearch(query_point, search_radius, matches);
 
 				if (neighbor_num < neighbor_number_min)
 				{
@@ -131,9 +132,9 @@ namespace opencorr
 				good_neighbor_idx.reserve(neighbor_num);
 				for (int i = 0; i < neighbor_num; i++)
 				{
-					if (poi_queue[neighbor_idx[i]].result.zncc >= 0.f)
+					if (poi_queue[matches[i].first].result.zncc >= 0.f)
 					{
-						good_neighbor_idx.push_back(neighbor_idx[i]);
+						good_neighbor_idx.push_back(matches[i].first);
 					}
 				}
 

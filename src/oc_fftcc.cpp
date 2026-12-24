@@ -18,11 +18,15 @@
 
 namespace opencorr
 {
+	//The subsets are laid out row by row, x fastest, so FFTW is given the dimensions slowest
+	//first, and it is x that the spectrum of a real image keeps half of. Until 2026-12-24 they
+	//were given x first: right only where the radii are equal, and with (20, 12) not one of
+	//160 displacements was.
 	std::unique_ptr<FFTW> FFTW::allocate(int subset_radius_x, int subset_radius_y)
 	{
 		int width = 2 * subset_radius_x;
 		int height = 2 * subset_radius_y;
-		int buffer_length = width * (subset_radius_y + 1);
+		int buffer_length = height * (subset_radius_x + 1);
 		unsigned int subset_size = width * height;
 
 		std::unique_ptr<FFTW> FFTW_instance = std::make_unique<FFTW>();
@@ -37,9 +41,9 @@ namespace opencorr
 
 #pragma omp critical 
 		{
-			FFTW_instance->ref_plan = fftwf_plan_dft_r2c_2d(width, height, FFTW_instance->ref_subset, FFTW_instance->ref_freq, FFTW_ESTIMATE);
-			FFTW_instance->tar_plan = fftwf_plan_dft_r2c_2d(width, height, FFTW_instance->tar_subset, FFTW_instance->tar_freq, FFTW_ESTIMATE);
-			FFTW_instance->zncc_plan = fftwf_plan_dft_c2r_2d(width, height, FFTW_instance->zncc_freq, FFTW_instance->zncc, FFTW_ESTIMATE);
+			FFTW_instance->ref_plan = fftwf_plan_dft_r2c_2d(height, width, FFTW_instance->ref_subset, FFTW_instance->ref_freq, FFTW_ESTIMATE);
+			FFTW_instance->tar_plan = fftwf_plan_dft_r2c_2d(height, width, FFTW_instance->tar_subset, FFTW_instance->tar_freq, FFTW_ESTIMATE);
+			FFTW_instance->zncc_plan = fftwf_plan_dft_c2r_2d(height, width, FFTW_instance->zncc_freq, FFTW_instance->zncc, FFTW_ESTIMATE);
 		}
 
 		return FFTW_instance;
@@ -50,7 +54,7 @@ namespace opencorr
 		int dim_x = 2 * subset_radius_x;
 		int dim_y = 2 * subset_radius_y;
 		int dim_z = 2 * subset_radius_z;
-		int buffer_length = dim_x * dim_y * (subset_radius_z + 1);
+		int buffer_length = dim_z * dim_y * (subset_radius_x + 1);
 		unsigned int subset_size = dim_x * dim_y * dim_z;
 
 		std::unique_ptr<FFTW> FFTW_instance = std::make_unique<FFTW>();
@@ -65,9 +69,9 @@ namespace opencorr
 
 #pragma omp critical 
 		{
-			FFTW_instance->ref_plan = fftwf_plan_dft_r2c_3d(dim_x, dim_y, dim_z, FFTW_instance->ref_subset, FFTW_instance->ref_freq, FFTW_ESTIMATE);
-			FFTW_instance->tar_plan = fftwf_plan_dft_r2c_3d(dim_x, dim_y, dim_z, FFTW_instance->tar_subset, FFTW_instance->tar_freq, FFTW_ESTIMATE);
-			FFTW_instance->zncc_plan = fftwf_plan_dft_c2r_3d(dim_x, dim_y, dim_z, FFTW_instance->zncc_freq, FFTW_instance->zncc, FFTW_ESTIMATE);
+			FFTW_instance->ref_plan = fftwf_plan_dft_r2c_3d(dim_z, dim_y, dim_x, FFTW_instance->ref_subset, FFTW_instance->ref_freq, FFTW_ESTIMATE);
+			FFTW_instance->tar_plan = fftwf_plan_dft_r2c_3d(dim_z, dim_y, dim_x, FFTW_instance->tar_subset, FFTW_instance->tar_freq, FFTW_ESTIMATE);
+			FFTW_instance->zncc_plan = fftwf_plan_dft_c2r_3d(dim_z, dim_y, dim_x, FFTW_instance->zncc_freq, FFTW_instance->zncc, FFTW_ESTIMATE);
 		}
 
 		return FFTW_instance;
@@ -92,7 +96,7 @@ namespace opencorr
 
 		int width = 2 * subset_radius_x;
 		int height = 2 * subset_radius_y;
-		int buffer_length = width * (subset_radius_y + 1);
+		int buffer_length = height * (subset_radius_x + 1);
 		unsigned int subset_size = width * height;
 
 		instance->ref_freq = (fftwf_complex*)fftw_malloc(sizeof(fftwf_complex) * buffer_length);
@@ -105,9 +109,9 @@ namespace opencorr
 
 #pragma omp critical 
 		{
-			instance->ref_plan = fftwf_plan_dft_r2c_2d(width, height, instance->ref_subset, instance->ref_freq, FFTW_ESTIMATE);
-			instance->tar_plan = fftwf_plan_dft_r2c_2d(width, height, instance->tar_subset, instance->tar_freq, FFTW_ESTIMATE);
-			instance->zncc_plan = fftwf_plan_dft_c2r_2d(width, height, instance->zncc_freq, instance->zncc, FFTW_ESTIMATE);
+			instance->ref_plan = fftwf_plan_dft_r2c_2d(height, width, instance->ref_subset, instance->ref_freq, FFTW_ESTIMATE);
+			instance->tar_plan = fftwf_plan_dft_r2c_2d(height, width, instance->tar_subset, instance->tar_freq, FFTW_ESTIMATE);
+			instance->zncc_plan = fftwf_plan_dft_c2r_2d(height, width, instance->zncc_freq, instance->zncc, FFTW_ESTIMATE);
 		}
 	}
 
@@ -118,7 +122,7 @@ namespace opencorr
 		int dim_x = 2 * subset_radius_x;
 		int dim_y = 2 * subset_radius_y;
 		int dim_z = 2 * subset_radius_z;
-		int buffer_length = dim_x * dim_y * (subset_radius_z + 1);
+		int buffer_length = dim_z * dim_y * (subset_radius_x + 1);
 		unsigned int subset_size = dim_x * dim_y * dim_z;
 
 		instance->ref_freq = (fftwf_complex*)fftw_malloc(sizeof(fftwf_complex) * buffer_length);
@@ -131,9 +135,9 @@ namespace opencorr
 
 #pragma omp critical 
 		{
-			instance->ref_plan = fftwf_plan_dft_r2c_3d(dim_x, dim_y, dim_z, instance->ref_subset, instance->ref_freq, FFTW_ESTIMATE);
-			instance->tar_plan = fftwf_plan_dft_r2c_3d(dim_x, dim_y, dim_z, instance->tar_subset, instance->tar_freq, FFTW_ESTIMATE);
-			instance->zncc_plan = fftwf_plan_dft_c2r_3d(dim_x, dim_y, dim_z, instance->zncc_freq, instance->zncc, FFTW_ESTIMATE);
+			instance->ref_plan = fftwf_plan_dft_r2c_3d(dim_z, dim_y, dim_x, instance->ref_subset, instance->ref_freq, FFTW_ESTIMATE);
+			instance->tar_plan = fftwf_plan_dft_r2c_3d(dim_z, dim_y, dim_x, instance->tar_subset, instance->tar_freq, FFTW_ESTIMATE);
+			instance->zncc_plan = fftwf_plan_dft_c2r_3d(dim_z, dim_y, dim_x, instance->zncc_freq, instance->zncc, FFTW_ESTIMATE);
 		}
 	}
 
@@ -271,7 +275,7 @@ namespace opencorr
 		fftwf_execute(fftcc->ref_plan);
 		fftwf_execute(fftcc->tar_plan);
 
-		int buffer_length = subset_width * (subset_radius_y + 1);
+		int buffer_length = subset_height * (subset_radius_x + 1);
 		for (int n = 0; n < buffer_length; n++)
 		{
 			fftcc->zncc_freq[n][0] = (fftcc->ref_freq[n][0] * fftcc->tar_freq[n][0]) + (fftcc->ref_freq[n][1] * fftcc->tar_freq[n][1]);
@@ -375,6 +379,19 @@ namespace opencorr
 		//set initial guess of displacement
 		Point3D initial_displacement(poi->deformation.u, poi->deformation.v, poi->deformation.w);
 
+		//both subsets have to lie in their volumes; false for a place that is not a number
+		auto fits = [&](float x, float y, float z, const Image3D& image)
+		{
+			return x >= subset_radius_x && y >= subset_radius_y && z >= subset_radius_z
+				&& x + subset_radius_x < image.dim_x && y + subset_radius_y < image.dim_y && z + subset_radius_z < image.dim_z;
+		};
+		if (!fits(poi->x, poi->y, poi->z, *ref_img)
+			|| !fits(poi->x + initial_displacement.x, poi->y + initial_displacement.y, poi->z + initial_displacement.z, *tar_img))
+		{
+			poi->result.zncc = (float)STATUS_INVALID_SUBSET_OR_GUESS;
+			return;
+		}
+
 		//initialize mean and norm in subsets
 		float ref_mean = 0.f;
 		float tar_mean = 0.f;
@@ -416,7 +433,7 @@ namespace opencorr
 		fftwf_execute(fftcc->ref_plan);
 		fftwf_execute(fftcc->tar_plan);
 
-		unsigned int buffer_length = subset_dim_x * subset_dim_y * (subset_radius_z + 1);
+		unsigned int buffer_length = subset_dim_z * subset_dim_y * (subset_radius_x + 1);
 		for (unsigned int n = 0; n < buffer_length; n++)
 		{
 			fftcc->zncc_freq[n][0] = (fftcc->ref_freq[n][0] * fftcc->tar_freq[n][0]) + (fftcc->ref_freq[n][1] * fftcc->tar_freq[n][1]);

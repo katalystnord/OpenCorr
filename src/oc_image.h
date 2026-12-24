@@ -58,7 +58,7 @@ namespace opencorr
 	{
 	public:
 		int dim_x, dim_y, dim_z;
-		unsigned long size;
+		size_t size;
 
 		std::string file_path;
 

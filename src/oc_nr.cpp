@@ -254,6 +254,13 @@ namespace opencorr
 			{
 				for (int c = 0; c < subset_width; c++)
 				{
+					if (masked && jacobian_weight(r, c) == 0.f)
+					{
+						//takes no part, and may lie off the target
+						fa_nr->tar_gradient_x(r, c) = 0.f;
+						fa_nr->tar_gradient_y(r, c) = 0.f;
+						continue;
+					}
 					int x_local = c - subset_radius_x;
 					int y_local = r - subset_radius_y;
 					Point2D local_coor(x_local, y_local);

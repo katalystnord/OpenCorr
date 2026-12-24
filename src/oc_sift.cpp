@@ -416,7 +416,7 @@ namespace opencorr
 					dst_img[i][j][k] = kernel_x[0] * src_img[i][j][k];
 					for (int r = 1; r <= radius_x; r++)
 					{
-						dst_img[i][j][k] += kernel_x[r] * (src_img[i][j][mirrorLow(k - r, 0)] + src_img[i][j][mirrorHigh(k + r, dim_xyz[0] - 1)]);
+						dst_img[i][j][k] += kernel_x[r] * (src_img[i][j][mirrored(k - r, dim_xyz[0])] + src_img[i][j][mirrored(k + r, dim_xyz[0])]);
 					}
 				}
 				for (int k = dim_xyz[0] - radius_x; k < dim_xyz[0]; k++)
@@ -424,7 +424,7 @@ namespace opencorr
 					dst_img[i][j][k] = kernel_x[0] * src_img[i][j][k];
 					for (int r = 1; r <= radius_x; r++)
 					{
-						dst_img[i][j][k] += kernel_x[r] * (src_img[i][j][mirrorLow(k - r, 0)] + src_img[i][j][mirrorHigh(k + r, dim_xyz[0] - 1)]);
+						dst_img[i][j][k] += kernel_x[r] * (src_img[i][j][mirrored(k - r, dim_xyz[0])] + src_img[i][j][mirrored(k + r, dim_xyz[0])]);
 					}
 				}
 			}
@@ -468,7 +468,7 @@ namespace opencorr
 					conv_buffer[i][j][k] = kernel_y[0] * dst_img[i][j][k];
 					for (int r = 1; r <= radius_y; r++)
 					{
-						conv_buffer[i][j][k] += kernel_y[r] * (dst_img[i][mirrorLow(j - r, 0)][k] + dst_img[i][mirrorHigh(j + r, dim_xyz[1] - 1)][k]);
+						conv_buffer[i][j][k] += kernel_y[r] * (dst_img[i][mirrored(j - r, dim_xyz[1])][k] + dst_img[i][mirrored(j + r, dim_xyz[1])][k]);
 					}
 				}
 				for (int j = dim_xyz[1] - radius_y; j < dim_xyz[1]; j++)
@@ -476,7 +476,7 @@ namespace opencorr
 					conv_buffer[i][j][k] = kernel_y[0] * dst_img[i][j][k];
 					for (int r = 1; r <= radius_y; r++)
 					{
-						conv_buffer[i][j][k] += kernel_y[r] * (dst_img[i][mirrorLow(j - r, 0)][k] + dst_img[i][mirrorHigh(j + r, dim_xyz[1] - 1)][k]);
+						conv_buffer[i][j][k] += kernel_y[r] * (dst_img[i][mirrored(j - r, dim_xyz[1])][k] + dst_img[i][mirrored(j + r, dim_xyz[1])][k]);
 					}
 				}
 			}
@@ -520,7 +520,7 @@ namespace opencorr
 					dst_img[i][j][k] = kernel_z[0] * conv_buffer[i][j][k];
 					for (int r = 1; r <= radius_z; r++)
 					{
-						dst_img[i][j][k] += kernel_z[r] * (conv_buffer[mirrorLow(i - r, 0)][j][k] + conv_buffer[mirrorHigh(i + r, dim_xyz[2] - 1)][j][k]);
+						dst_img[i][j][k] += kernel_z[r] * (conv_buffer[mirrored(i - r, dim_xyz[2])][j][k] + conv_buffer[mirrored(i + r, dim_xyz[2])][j][k]);
 					}
 				}
 				for (int i = dim_xyz[2] - radius_z; i < dim_xyz[2]; i++)
@@ -528,7 +528,7 @@ namespace opencorr
 					dst_img[i][j][k] = kernel_z[0] * conv_buffer[i][j][k];
 					for (int r = 1; r <= radius_z; r++)
 					{
-						dst_img[i][j][k] += kernel_z[r] * (conv_buffer[mirrorLow(i - r, 0)][j][k] + conv_buffer[mirrorHigh(i + r, dim_xyz[2] - 1)][j][k]);
+						dst_img[i][j][k] += kernel_z[r] * (conv_buffer[mirrored(i - r, dim_xyz[2])][j][k] + conv_buffer[mirrored(i + r, dim_xyz[2])][j][k]);
 					}
 				}
 			}
@@ -862,7 +862,7 @@ namespace opencorr
 
 			int y_min = floor(kp_candidate[m].coor_layer.y - window_radius / gaussian_pyramid[g_idx].unit_xyz[1]);
 			y_min = y_min > IMG_BORDER ? y_min : IMG_BORDER;
-			int y_max = ceil(kp_candidate[m].coor_layer.y + window_radius * gaussian_pyramid[g_idx].unit_xyz[1]);
+			int y_max = ceil(kp_candidate[m].coor_layer.y + window_radius / gaussian_pyramid[g_idx].unit_xyz[1]);
 			y_max = y_max < gaussian_pyramid[g_idx].dim_xyz[1] - IMG_BORDER ? y_max : gaussian_pyramid[g_idx].dim_xyz[1] - IMG_BORDER;
 
 			int z_min = floor(kp_candidate[m].coor_layer.z - window_radius / gaussian_pyramid[g_idx].unit_xyz[2]);
@@ -1301,7 +1301,7 @@ namespace opencorr
 		//arrange the queue of matched keypoints in descending order of reference keypoint index, keep the ones greater than -1
 		std::sort(kp_matches.begin(), kp_matches.end(), sortByRefIdx);
 
-		int matched_amount = 0;
+		int matched_amount = kp1_amount; //if every one of them was matched
 		for (int i = 0; i < kp1_amount; i++)
 		{
 			if (kp_matches[i].ref_idx == -1)
@@ -1327,7 +1327,7 @@ namespace opencorr
 			int seg_len = 0;
 			for (int j = 0; j < matched_amount; j++)
 			{
-				if (kp_matches[j].tar_idx == kp_matches[j + 1].tar_idx)
+				if (j + 1 < matched_amount && kp_matches[j].tar_idx == kp_matches[j + 1].tar_idx)
 				{
 					if (j == 0)
 					{
@@ -1419,11 +1419,11 @@ namespace opencorr
 
 		//match the keypoints in the two images, using brute force search, reject the keypoints with eta >= matching_ratio
 		int* r2t_idx = new int[kp1_amount]; //index of matched tar_kp
-		std::fill(&r2t_idx[0], &r2t_idx[0] + kp1_amount - 1, -1); //initialze the array of index
+		std::fill(&r2t_idx[0], &r2t_idx[0] + kp1_amount, -1); //initialze the array of index
 		int r2t_number = bruteforceMatch(kp1, descriptor1, kp2, descriptor2, r2t_idx); //ref->tar
 
 		int* t2r_idx = new int[kp2_amount]; //index of matched ref_kp
-		std::fill(&t2r_idx[0], &t2r_idx[0] + kp2_amount - 1, -1); //initialze the array of index
+		std::fill(&t2r_idx[0], &t2r_idx[0] + kp2_amount, -1); //initialze the array of index
 		int t2r_number = bruteforceMatch(kp2, descriptor2, kp1, descriptor1, t2r_idx); //tar->ref
 
 		//bidirectional check
@@ -1497,18 +1497,12 @@ namespace opencorr
 		return kc1.tar_idx > kc2.tar_idx;
 	}
 
-	int mirrorLow(int x, int y)
+	int mirrored(int index, int length)
 	{
-		int output_index = x < y ? (-1 * x) : x;
-
-		return output_index;
-	}
-
-	int mirrorHigh(int x, int y)
-	{
-		int output_index = x > y ? (2 * y - x) : x;
-
-		return output_index;
+		//folded as often as it takes: the blur reaches farther than a small octave is wide
+		const int period = std::max(2 * (length - 1), 1);
+		index = std::abs(index) % period;
+		return index < length ? index : period - index;
 	}
 
 } //namespace opencorr

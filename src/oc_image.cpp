@@ -144,7 +144,7 @@ namespace opencorr
 		this->dim_x = dim_x;
 		this->dim_y = dim_y;
 		this->dim_z = dim_z;
-		size = dim_z * dim_y * dim_x;
+		size = (size_t)dim_z * dim_y * dim_x;
 	}
 
 	Image3D::Image3D(std::string file_path)
@@ -164,22 +164,27 @@ namespace opencorr
 
 		if (!file_in.is_open())
 		{
-			std::cerr << "Failed to open bin file: " << file_path << std::endl;
+			throw std::string("Failed to open bin file: " + file_path);
 		}
 
 		//get the length of data
 		file_in.seekg(0, file_in.end);
-		int file_length = file_in.tellg();
+		const long long file_length = (long long)file_in.tellg();
 		file_in.seekg(0, file_in.beg);
-		int data_length = file_length - sizeof(int) * 3;
 
 		//head information is an array of int[3]: dimension of x, y, and z
-		int img_dimension[3];
+		int img_dimension[3] = { 0 };
 		file_in.read((char*)img_dimension, sizeof(int) * 3);
+		const long long held = (file_length - (long long)sizeof(img_dimension)) / (long long)sizeof(float);
+		if (!file_in || img_dimension[0] < 1 || img_dimension[1] < 1 || img_dimension[2] < 1
+			|| held / img_dimension[0] / img_dimension[1] < img_dimension[2])
+		{
+			throw std::string("The bin file does not hold the volume it says it does: " + file_path);
+		}
 		dim_x = img_dimension[0];
 		dim_y = img_dimension[1];
 		dim_z = img_dimension[2];
-		size = dim_z * dim_y * dim_x;
+		size = (size_t)dim_z * dim_y * dim_x;
 
 		//create a 3D matrix and fill it with the data (float) in binary file
 		vol_mat = new3D(dim_z, dim_y, dim_x);
@@ -214,7 +219,7 @@ namespace opencorr
 		dim_x = tiff_mat[0].cols;
 		dim_y = tiff_mat[0].rows;
 		dim_z = (int)tiff_mat.size();
-		size = dim_z * dim_y * dim_x;
+		size = (size_t)dim_z * dim_y * dim_x;
 
 		//create a 3D matrix and fill it with the data ifnTIFF
 		vol_mat = new3D(dim_z, dim_y, dim_x);
@@ -248,7 +253,7 @@ namespace opencorr
 		}
 		else
 		{
-			std::cerr << "Not binary file or multi-page tiff" << std::endl;
+			throw std::string("Not binary file or multi-page tiff: " + file_path);
 		}
 	}
 

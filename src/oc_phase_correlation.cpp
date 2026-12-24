@@ -72,13 +72,17 @@ namespace opencorr
 		//before the include, which nothing in this build sets (same fix as oc_uncertainty.cpp)
 		static const float two_pi = 2.f * (float)std::acos(-1.0);
 
+		//about the mean, or the window itself is the pattern both images share, and two that
+		//hold nothing at all agree on no movement with full confidence
+		const float mean = (float)image.eg_mat.cast<double>().mean();
+
 		for (int y = 0; y < height; y++)
 		{
 			float wy = hamming_window ? (0.54f - 0.46f * std::cos(two_pi * y / (height - 1))) : 1.f;
 			for (int x = 0; x < width; x++)
 			{
 				float wx = hamming_window ? (0.54f - 0.46f * std::cos(two_pi * x / (width - 1))) : 1.f;
-				buf[y * width + x][0] = image.eg_mat(y, x) * wx * wy;
+				buf[y * width + x][0] = (image.eg_mat(y, x) - mean) * wx * wy;
 				buf[y * width + x][1] = 0.f;
 			}
 		}

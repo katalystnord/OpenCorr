@@ -200,7 +200,7 @@ namespace opencorr
 	{
 		if (image.dim_x < 15 || image.dim_y < 15 || image.dim_z < 15)
 		{
-			std::cerr << "Too small volume image:" << image.dim_x << ", " << image.dim_y << ", " << image.dim_z << std::endl;
+			throw std::string("Too small volume image: " + std::to_string(image.dim_x) + ", " + std::to_string(image.dim_y) + ", " + std::to_string(image.dim_z));
 		}
 		else
 		{

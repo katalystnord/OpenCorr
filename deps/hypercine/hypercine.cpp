@@ -49,6 +49,22 @@
 
 namespace hypercine {
 
+namespace {
+// Reads up to `count` bytes at `offset`, of which `needed` must be there. A read that
+// comes up short leaves the buffer as the last one filled it, and unchecked, the last
+// rows of a file cut short were copies of the row above.
+void read_or_throw(std::ifstream & file, const int64_t offset, char * buffer, const size_t count, const size_t needed){
+  file.clear(); // the read before may have ended at the end of the file, which is no error
+  file.seekg(offset);
+  file.read(buffer,count);
+  if(!file.good() && !file.eof())
+    throw std::string("the cine file cannot be read");
+  if((size_t)file.gcount()<needed)
+    throw std::string("the cine file ends before the frame asked for does");
+}
+}
+
+
 const static uint16_t no_op[1024] = {0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,
   33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,
   74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,
@@ -568,7 +584,7 @@ HyperCine::read_header(const char * file_name){
     // the undefined-behaviour sanitizer while fuzzing; no reading of this line
     // suggests it.
     ASSERT_OR_EXCEPTION(bitmap_header_.height != INT32_MIN);
-    std::cout <<"** Warning: the cine file has recorded the pixel array upside down" << std::endl;
+    top_down_ = true;
     bitmap_header_.height *= -1;
   }
   cine_file.read(reinterpret_cast<char*>(&bitmap_header_.planes), sizeof(bitmap_header_.planes));
@@ -820,11 +836,10 @@ HyperCine::read_hyperframe_8_bit_full(const int frame, std::vector<storage_t> & 
   for(size_t row=0;row<bitmap_header_.height;++row){
     const size_t row_inc = row*bitmap_header_.width;
     const int64_t begin_window_row = frame_offset + row_inc;
-    cine_file.seekg(begin_window_row);
-    cine_file.read(&window_row_buffer[0],window_row_buffer.size());
+    read_or_throw(cine_file,begin_window_row,&window_row_buffer[0],window_row_buffer.size(),window_row_buffer.size());
     // unpack the image data from the array
     for(size_t px=0;px<bitmap_header_.width;++px){
-      const size_t data_index = (bitmap_header_.height-row-1)*bitmap_header_.width + px;
+      const size_t data_index = (top_down_ ? row : bitmap_header_.height-row-1)*bitmap_header_.width + px;
       // due to the image being stored upside down
       data[data_window_start+data_index] = window_row_buff_ptr[px];
       total_px_read++;
@@ -869,17 +884,16 @@ HyperCine::read_hyperframe_8_bit(){
       const size_t window_x_begin = hf_.window_x_begin(window);
       const size_t window_y_begin = hf_.window_y_begin(window);
       // due to the image being stored upside down
-      const size_t bottom_row_offset = (bitmap_header_.height - window_height - window_y_begin)*bitmap_header_.width;
+      const size_t bottom_row_offset = (top_down_ ? window_y_begin : bitmap_header_.height - window_height - window_y_begin)*bitmap_header_.width;
       data_indices_.find(*set_it)->second[window] = total_px_read;
       // iterate the window rows
       for(size_t row=0;row<window_height;++row){
         const size_t row_inc = row*bitmap_header_.width;
         const int64_t begin_window_row = frame_offset + bottom_row_offset + row_inc + window_x_begin;
-        cine_file.seekg(begin_window_row);
-        cine_file.read(&window_row_buffer[0],window_row_buffer_size);
+        read_or_throw(cine_file,begin_window_row,&window_row_buffer[0],window_row_buffer_size,hf_.window_width(window));
         // unpack the image data from the array
         for(size_t px=0;px<window_width;++px){
-          const size_t data_index = (window_height-row-1)*window_width + px;
+          const size_t data_index = (top_down_ ? row : window_height-row-1)*window_width + px;
           data_[data_window_start+data_index] = window_row_buff_ptr[px];
           total_px_read++;
         } // end pixel iterator
@@ -905,7 +919,7 @@ HyperCine::read_hyperframe_16_bit_full(const int frame, std::vector<storage_t> &
   }
   DEBUG_MSG("HyperCine::read_hyperframe_16_bit_full(): conversion factor " << conversion_factor_16_to_8_);
   // the buffer needs to be sized as big as the largest row among the windows in the hyperframe
-  std::vector<char> window_row_buffer(bitmap_header_.width*bitmap_header_.height*2);
+  std::vector<char> window_row_buffer(bitmap_header_.width*2);
   DEBUG_MSG("HyperCine::read_hyperframe_16_bit_full(): window row buffer storage size " << window_row_buffer.size());
   // position to the first frame in this set:
   uint16_t * window_row_buff_ptr = reinterpret_cast<uint16_t*>(&window_row_buffer[0]);
@@ -918,11 +932,10 @@ HyperCine::read_hyperframe_16_bit_full(const int frame, std::vector<storage_t> &
   for(size_t row=0;row<bitmap_header_.height;++row){
     const size_t row_inc = row*bitmap_header_.width*2;
     const int64_t begin_window_row = frame_offset + row_inc;
-    cine_file.seekg(begin_window_row);
-    cine_file.read(&window_row_buffer[0],window_row_buffer.size());
+    read_or_throw(cine_file,begin_window_row,&window_row_buffer[0],window_row_buffer.size(),window_row_buffer.size());
     // unpack the image data from the array
     for(size_t px=0;px<bitmap_header_.width;++px){
-      const size_t data_index = (bitmap_header_.height-row-1)*bitmap_header_.width + px;
+      const size_t data_index = (top_down_ ? row : bitmap_header_.height-row-1)*bitmap_header_.width + px;
       data[data_window_start+data_index] = window_row_buff_ptr[px]*conversion_factor_16_to_8_;
       total_px_read++;
     } // end pixel iterator
@@ -969,17 +982,16 @@ HyperCine::read_hyperframe_16_bit(){
       const size_t window_x_begin = hf_.window_x_begin(window);
       const size_t window_y_begin = hf_.window_y_begin(window);
       // due to the image being stored upside down
-      const size_t bottom_row_offset = (bitmap_header_.height - window_height - window_y_begin)*bitmap_header_.width*2;
+      const size_t bottom_row_offset = (top_down_ ? window_y_begin : bitmap_header_.height - window_height - window_y_begin)*bitmap_header_.width*2;
       data_indices_.find(*set_it)->second[window] = total_px_read;
       // iterate the window rows
       for(size_t row=0;row<window_height;++row){
         const size_t row_inc = row*bitmap_header_.width*2;
         const int64_t begin_window_row = frame_offset + bottom_row_offset + row_inc + window_x_begin*2;
-        cine_file.seekg(begin_window_row);
-        cine_file.read(&window_row_buffer[0],window_row_buffer_size);
+        read_or_throw(cine_file,begin_window_row,&window_row_buffer[0],window_row_buffer_size,window_width*2);
         // unpack the image data from the array
         for(size_t px=0;px<window_width;++px){
-          const size_t data_index = (window_height-row-1)*window_width + px;
+          const size_t data_index = (top_down_ ? row : window_height-row-1)*window_width + px;
           data_[data_window_start+data_index] = window_row_buff_ptr[px]*conversion_factor_16_to_8_;
           // below is how the buffer values needed to be split between uint8_t slots when the
           // memory buffer used to be uint8_t type, now it's uint16_t so the values don't need to be split anymore
@@ -1020,8 +1032,7 @@ HyperCine::read_hyperframe_10_bit_packed_full(const int frame, std::vector<stora
     const size_t row_inc = row*bitmap_header_.width;
     // determine the position of the first pixel in the this row of this window
     const int64_t begin_window_row = frame_offset + (row_inc*10)/8; // convert the number of pixels up to this point to number of bytes to hold 10bit pixel values
-    cine_file.seekg(begin_window_row);
-    cine_file.read(&window_row_buffer[0],window_row_buffer_size);
+    read_or_throw(cine_file,begin_window_row,&window_row_buffer[0],window_row_buffer_size,(bitmap_header_.width*10+7)/8);
     // unpack the 10 bit image data from the array
     for(size_t px=0;px<bitmap_header_.width;++px){
       // and now to index into the strange beast that is 10bit packed cine files...
@@ -1089,9 +1100,8 @@ HyperCine::read_hyperframe_10_bit_packed(){
       const size_t window_x_begin = hf_.window_x_begin(window);
       const int xbegin_mod_4 = hf_.window_x_begin(window)%4;
       const int64_t begin_window_row = frame_offset + hf_.window_y_begin(window)*bitmap_header_.width*10/8; // convert the number of pixels up to this point to number of bytes to hold 10bit pixel values
-      cine_file.seekg(begin_window_row);
       const int buffer_read_size = window_height*bitmap_header_.width*10/8;
-      cine_file.read(&window_row_buffer[0],buffer_read_size); // read entire row for each row in this window
+      read_or_throw(cine_file,begin_window_row,&window_row_buffer[0],buffer_read_size,buffer_read_size); // read entire row for each row in this window
 
       // iterate the window rows and put the values into the storage buffer
       // unpack the 10 bit image data from the array

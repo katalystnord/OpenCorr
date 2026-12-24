@@ -78,18 +78,22 @@ namespace opencorr
 		//in-bounds window pixels -- otherwise the known-zero stencil border silently drags the
 		//average down near every image edge, which matters because AutoROI's Otsu threshold
 		//runs over the whole map and is sensitive to a systematic low-value perimeter band.
-		Eigen::MatrixXf integral_mag = Eigen::MatrixXf::Zero(height + 1, width + 1);
-		Eigen::MatrixXf integral_sq = Eigen::MatrixXf::Zero(height + 1, width + 1);
-		Eigen::MatrixXf integral_valid = Eigen::MatrixXf::Zero(height + 1, width + 1);
-		float valid_mag_sum = 0.f;
-		float valid_count = 0.f;
+		//
+		//⚑ In double: these are running sums over the whole image, and a window is the
+		//difference of four of them. In float a faint patch at the far corner of a 1920 x 1200
+		//picture came out twenty times wrong, and sums of squares below zero.
+		Eigen::MatrixXd integral_mag = Eigen::MatrixXd::Zero(height + 1, width + 1);
+		Eigen::MatrixXd integral_sq = Eigen::MatrixXd::Zero(height + 1, width + 1);
+		Eigen::MatrixXd integral_valid = Eigen::MatrixXd::Zero(height + 1, width + 1);
+		double valid_mag_sum = 0.0;
+		double valid_count = 0.0;
 		for (int r = 0; r < height; r++)
 		{
 			for (int c = 0; c < width; c++)
 			{
 				float gx = gradient.gradient_x(r, c);
 				float gy = gradient.gradient_y(r, c);
-				float mag = std::sqrt(gx * gx + gy * gy);
+				double mag = std::sqrt((double)gx * gx + (double)gy * gy);
 				bool is_valid = (c >= 2 && c < width - 2 && r >= 2 && r < height - 2);
 
 				//integral images (1 row/col larger than the source: integral(r, c) = sum of
@@ -98,17 +102,17 @@ namespace opencorr
 				//megapixel-sized map
 				integral_mag(r + 1, c + 1) = mag + integral_mag(r, c + 1) + integral_mag(r + 1, c) - integral_mag(r, c);
 				integral_sq(r + 1, c + 1) = mag * mag + integral_sq(r, c + 1) + integral_sq(r + 1, c) - integral_sq(r, c);
-				integral_valid(r + 1, c + 1) = (is_valid ? 1.f : 0.f) + integral_valid(r, c + 1) + integral_valid(r + 1, c) - integral_valid(r, c);
+				integral_valid(r + 1, c + 1) = (is_valid ? 1.0 : 0.0) + integral_valid(r, c + 1) + integral_valid(r + 1, c) - integral_valid(r, c);
 
 				if (is_valid)
 				{
 					valid_mag_sum += mag;
-					valid_count += 1.f;
+					valid_count += 1.0;
 				}
 			}
 		}
 
-		auto windowSum = [&](const Eigen::MatrixXf& integral, int r0, int r1, int c0, int c1) -> float
+		auto windowSum = [&](const Eigen::MatrixXd& integral, int r0, int r1, int c0, int c1) -> double
 		{
 			return integral(r1 + 1, c1 + 1) - integral(r0, c1 + 1) - integral(r1 + 1, c0) + integral(r0, c0);
 		};
@@ -119,18 +123,18 @@ namespace opencorr
 			for (int c = 0; c < width; c++)
 			{
 				int c0 = std::max(0, c - window_radius), c1 = std::min(width - 1, c + window_radius);
-				float window_valid_count = windowSum(integral_valid, r0, r1, c0, c1);
+				double window_valid_count = windowSum(integral_valid, r0, r1, c0, c1);
 				//fall back to the raw (bounds-clamped) window area if no pixel in this window
 				//has real gradient data -- only reachable for a small image where the whole
 				//window sits inside the 2px stencil border
-				float denom = window_valid_count > 0.f ? window_valid_count : (float)(r1 - r0 + 1) * (float)(c1 - c0 + 1);
-				mig_map(r, c) = windowSum(integral_mag, r0, r1, c0, c1) / denom;
-				sssig_map(r, c) = windowSum(integral_sq, r0, r1, c0, c1); //sum, not mean -- matches SSSIG's definition
+				double denom = window_valid_count > 0.0 ? window_valid_count : (double)(r1 - r0 + 1) * (double)(c1 - c0 + 1);
+				mig_map(r, c) = (float)(windowSum(integral_mag, r0, r1, c0, c1) / denom);
+				sssig_map(r, c) = (float)windowSum(integral_sq, r0, r1, c0, c1); //sum, not mean -- matches SSSIG's definition
 			}
 		}
 
-		whole_image.mean_mig = valid_count > 0.f ? valid_mag_sum / valid_count : 0.f;
-		whole_image.mean_sssig = sssig_map.mean();
+		whole_image.mean_mig = valid_count > 0.0 ? (float)(valid_mag_sum / valid_count) : 0.f;
+		whole_image.mean_sssig = (float)sssig_map.cast<double>().mean();
 	}
 
 	void SpeckleQualityMap::computeSiftDensityEvenness(Image2D& image)

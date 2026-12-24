@@ -148,7 +148,7 @@ namespace opencorr
 
 			//calculate affine matrix according to the results of consensus
 			max_set_size = (int)max_set.size();
-			if (max_set_size < dim1) //essential condition to solve the equation
+			if (max_set_size <= dim1) //the sample the fit was made from always agrees with itself
 			{
 				return false;
 			}
@@ -160,6 +160,19 @@ namespace opencorr
 				fillAffineRow(ref_neighbors, i, ref_candidates[max_set[i]]);
 				fillAffineRow(tar_neighbors, i, tar_candidates[max_set[i]]);
 			}
+			//What the fit makes at the POI of an error in the features: its variance there in
+			//units of a feature's own (the POI is the origin of these coordinates). Above 1 it
+			//is worse than taking the nearest feature as it is, which is what features along a
+			//line, or in 3D in a plane, come to: up to infinity, exactly on one.
+			const Eigen::MatrixXd design = ref_neighbors.cast<double>();
+			const Eigen::MatrixXd covariance = (design.transpose() * design).ldlt().solve(Eigen::MatrixXd::Identity(dim1, dim1));
+			Eigen::JacobiSVD<Eigen::MatrixXd> svd(design);
+			const bool flat = svd.singularValues()(dim1 - 1) < 1e-6 * svd.singularValues()(0);
+			if (flat || !(covariance(dim1 - 1, dim1 - 1) <= 1.0))
+			{
+				return false;
+			}
+
 			//the method of least squares
 			affine_matrix = ref_neighbors.colPivHouseholderQr().solve(tar_neighbors);
 			return true;

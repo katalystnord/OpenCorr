@@ -17,6 +17,8 @@
 #ifndef _INTERPOLATION_H_
 #define _INTERPOLATION_H_
 
+#include <limits>
+
 #include "oc_image.h"
 #include "oc_point.h"
 
@@ -35,7 +37,10 @@ namespace opencorr
 		//interpolation stencil, or NaN -- named so callers comparing against it (e.g.
 		//CrackResidual2D) reference this constant instead of a bare literal that would
 		//silently drift out of sync with compute()'s own value
-		static constexpr float OUT_OF_BOUNDS = -1.f;
+		//
+		//Not a value any image can hold. It was -1, which a volume may well: -1 is an ordinary
+		//mark for empty space in one, and points beside it were refused as outside the image.
+		static constexpr float OUT_OF_BOUNDS = -std::numeric_limits<float>::infinity();
 
 		virtual ~Interpolation2D() = default;
 
