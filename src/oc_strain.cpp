@@ -137,8 +137,6 @@ namespace opencorr
 			instance_pool[i]->clear();
 
 			instance_pool[i]->assignPoints(poi_queue);
-			instance_pool[i]->setSearchRadius(subregion_radius);
-			instance_pool[i]->setSearchK(neighbor_number_min);
 			instance_pool[i]->constructKdTree();
 		}
 	}
@@ -161,8 +159,6 @@ namespace opencorr
 			instance_pool[i]->clear();
 
 			instance_pool[i]->assignPoints(pt_queue);
-			instance_pool[i]->setSearchRadius(subregion_radius);
-			instance_pool[i]->setSearchK(neighbor_number_min);
 			instance_pool[i]->constructKdTree();
 		}
 	}
@@ -175,8 +171,6 @@ namespace opencorr
 			instance_pool[i]->clear();
 
 			instance_pool[i]->assignPoints(poi_queue);
-			instance_pool[i]->setSearchRadius(subregion_radius);
-			instance_pool[i]->setSearchK(neighbor_number_min);
 			instance_pool[i]->constructKdTree();
 		}
 	}
@@ -194,7 +188,7 @@ namespace opencorr
 
 		//search the neighbor POIs in a subregion of given radius
 		std::vector<nanoflann::ResultItem<uint32_t, float>> current_matches;
-		int neighbor_num = neighbor_search->radiusSearch(current_point, current_matches);
+		int neighbor_num = neighbor_search->radiusSearch(current_point, subregion_radius, current_matches);
 		if (neighbor_num >= neighbor_number_min)
 		{
 			for (int i = 0; i < neighbor_num; i++)
@@ -211,7 +205,7 @@ namespace opencorr
 
 			std::vector<uint32_t> k_neighbors_idx;
 			std::vector<float> squared_distance;
-			neighbor_num = neighbor_search->knnSearch(current_point, k_neighbors_idx, squared_distance);
+			neighbor_num = neighbor_search->knnSearch(current_point, neighbor_number_min, k_neighbors_idx, squared_distance);
 
 			for (int i = 0; i < neighbor_num; i++)
 			{
@@ -325,7 +319,7 @@ namespace opencorr
 
 		//search the neighbor keypoints in a subregion of given radius
 		std::vector<nanoflann::ResultItem<uint32_t, float>> current_matches;
-		int neighbor_num = neighbor_search->radiusSearch(current_point, current_matches);
+		int neighbor_num = neighbor_search->radiusSearch(current_point, subregion_radius, current_matches);
 		if (neighbor_num >= neighbor_number_min)
 		{
 			for (int i = 0; i < neighbor_num; i++)
@@ -337,7 +331,7 @@ namespace opencorr
 		{
 			std::vector<uint32_t> k_neighbors_idx;
 			std::vector<float> squared_distance;
-			neighbor_num = neighbor_search->knnSearch(current_point, k_neighbors_idx, squared_distance);
+			neighbor_num = neighbor_search->knnSearch(current_point, neighbor_number_min, k_neighbors_idx, squared_distance);
 			for (int i = 0; i < neighbor_num; i++)
 			{
 				use(poi_queue[k_neighbors_idx[i]]);
@@ -462,7 +456,7 @@ namespace opencorr
 
 		//search the neighbor keypoints in a subregion of given radius
 		std::vector<nanoflann::ResultItem<uint32_t, float>> current_matches;
-		int neighbor_num = neighbor_search->radiusSearch(current_point, current_matches);
+		int neighbor_num = neighbor_search->radiusSearch(current_point, subregion_radius, current_matches);
 		if (neighbor_num >= neighbor_number_min)
 		{
 			for (int i = 0; i < neighbor_num; i++)
@@ -479,7 +473,7 @@ namespace opencorr
 
 			std::vector<uint32_t> k_neighbors_idx;
 			std::vector<float> squared_distance;
-			neighbor_num = neighbor_search->knnSearch(current_point, k_neighbors_idx, squared_distance);
+			neighbor_num = neighbor_search->knnSearch(current_point, neighbor_number_min, k_neighbors_idx, squared_distance);
 
 			for (int i = 0; i < neighbor_num; i++)
 			{

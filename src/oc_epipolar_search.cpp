@@ -59,6 +59,7 @@ namespace opencorr
 	void EpipolarSearch::prepareICGN()
 	{
 		icgn1->setImages(*ref_img, *tar_img);
+		icgn1->setValidPixels(valid_pixels, min_valid_share);
 		icgn1->prepare();
 	}
 
@@ -162,8 +163,8 @@ namespace opencorr
 			y_trial = (int)(line_slope * x_trial + line_intercept);
 			current_poi.deformation.u = x_trial - poi->x;
 			current_poi.deformation.v = y_trial - poi->y;
-			if (x_trial - icgn1->subset_radius_x > 0 && x_trial + icgn1->subset_radius_x < icgn1->ref_img->width - 1
-				&& y_trial - icgn1->subset_radius_y > 0 && y_trial + icgn1->subset_radius_y < icgn1->ref_img->height - 1)
+			if (x_trial - icgn1->subset_radius_x > 0 && x_trial + icgn1->subset_radius_x < icgn1->tar_img->width - 1
+				&& y_trial - icgn1->subset_radius_y > 0 && y_trial + icgn1->subset_radius_y < icgn1->tar_img->height - 1)
 			{
 				poi_candidates.push_back(current_poi);
 			}
@@ -172,8 +173,8 @@ namespace opencorr
 			y_trial = (int)(line_slope * x_trial + line_intercept);
 			current_poi.deformation.u = x_trial - poi->x;
 			current_poi.deformation.v = y_trial - poi->y;
-			if (x_trial - icgn1->subset_radius_x > 0 && x_trial + icgn1->subset_radius_x < icgn1->ref_img->width - 1
-				&& y_trial - icgn1->subset_radius_y > 0 && y_trial + icgn1->subset_radius_y < icgn1->ref_img->height - 1)
+			if (x_trial - icgn1->subset_radius_x > 0 && x_trial + icgn1->subset_radius_x < icgn1->tar_img->width - 1
+				&& y_trial - icgn1->subset_radius_y > 0 && y_trial + icgn1->subset_radius_y < icgn1->tar_img->height - 1)
 			{
 				poi_candidates.push_back(current_poi);
 			}
@@ -181,7 +182,7 @@ namespace opencorr
 
 		//coarse check using ICGN1
 		auto queue_size = poi_candidates.size();
-#pragma omp parallel for
+#pragma omp parallel for num_threads(thread_number)
 		for (int i = 0; i < queue_size; i++)
 		{
 			icgn1->compute(&poi_candidates[i]);

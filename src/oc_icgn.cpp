@@ -280,8 +280,7 @@ namespace opencorr
 
 		if (poi->y - subset_ry < 0 || poi->x - subset_rx < 0
 			|| poi->y + subset_ry > ref_img->height - 1 || poi->x + subset_rx > ref_img->width - 1
-			|| fabs(poi->deformation.u) >= ref_img->width || fabs(poi->deformation.v) >= ref_img->height
-			|| poi->result.zncc < 0 || std::isnan(poi->deformation.u) || std::isnan(poi->deformation.v))
+			|| !std::isfinite(poi->deformation.u) || !std::isfinite(poi->deformation.v) || poi->result.zncc < 0)
 		{
 			poi->result.zncc = poi->result.zncc >= 0 ? (float)STATUS_INVALID_SUBSET_OR_GUESS : poi->result.zncc;
 			return;
@@ -535,8 +534,7 @@ namespace opencorr
 
 		if (poi->y - subset_ry < 0 || poi->x - subset_rx < 0
 			|| poi->y + subset_ry > ref_img->height - 1 || poi->x + subset_rx > ref_img->width - 1
-			|| fabs(poi->deformation.u) >= ref_img->width || fabs(poi->deformation.v) >= ref_img->height
-			|| poi->result.zncc < 0 || std::isnan(poi->deformation.u) || std::isnan(poi->deformation.v))
+			|| !std::isfinite(poi->deformation.u) || !std::isfinite(poi->deformation.v) || poi->result.zncc < 0)
 		{
 			poi->result.zncc = poi->result.zncc >= 0 ? (float)STATUS_INVALID_SUBSET_OR_GUESS : poi->result.zncc;
 			return;
@@ -902,8 +900,7 @@ namespace opencorr
 
 		if (poi->y - subset_ry < 0 || poi->x - subset_rx < 0
 			|| poi->y + subset_ry > ref_img->height - 1 || poi->x + subset_rx > ref_img->width - 1
-			|| fabs(poi->deformation.u) >= ref_img->width || fabs(poi->deformation.v) >= ref_img->height
-			|| poi->result.zncc < 0 || std::isnan(poi->deformation.u) || std::isnan(poi->deformation.v))
+			|| !std::isfinite(poi->deformation.u) || !std::isfinite(poi->deformation.v) || poi->result.zncc < 0)
 		{
 			poi->result.zncc = poi->result.zncc >= 0 ? (float)STATUS_INVALID_SUBSET_OR_GUESS : poi->result.zncc;
 			return;
@@ -1162,8 +1159,7 @@ namespace opencorr
 
 		if (poi->y - subset_ry < 0 || poi->x - subset_rx < 0
 			|| poi->y + subset_ry > ref_img->height - 1 || poi->x + subset_rx > ref_img->width - 1
-			|| fabs(poi->deformation.u) >= ref_img->width || fabs(poi->deformation.v) >= ref_img->height
-			|| poi->result.zncc < 0 || std::isnan(poi->deformation.u) || std::isnan(poi->deformation.v))
+			|| !std::isfinite(poi->deformation.u) || !std::isfinite(poi->deformation.v) || poi->result.zncc < 0)
 		{
 			poi->result.zncc = poi->result.zncc >= 0 ? (float)STATUS_INVALID_SUBSET_OR_GUESS : poi->result.zncc;
 			return;

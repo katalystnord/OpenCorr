@@ -527,6 +527,9 @@ namespace opencorr
 		cv::Scalar mean, spread;
 		cv::meanStdDev(smooth, mean, spread);
 
+		const bool own_transpose = board_width == board_height && dot_origin_x == dot_origin_y
+			&& dot_origin_to_x_marker == dot_origin_to_y_marker;
+
 		//every window, and every way of reading its rings; the one that finds most dots wins
 		Numbered best;
 		std::vector<Dot> best_dots;
@@ -563,6 +566,14 @@ namespace opencorr
 					for (const auto& y : on_y)
 					{
 						if (x.first == y.first)
+						{
+							continue;
+						}
+						//A board that reads the same with rows and columns swapped finds every dot
+						//both ways, and whichever came first won, in the left picture and the right
+						//separately. A camera sees the front of the board, where y lies clockwise
+						//of x with y down.
+						if (own_transpose && x.second.x * y.second.y - x.second.y * y.second.x <= 0)
 						{
 							continue;
 						}
@@ -622,14 +633,17 @@ namespace opencorr
 		std::vector<cv::Point2f> points;
 		std::vector<int> grid_indices;
 		bool found;
+		//a picture that is refused says nothing about the size of the others
+		cv::Size size = mono_image_size;
+		bool size_set = mono_image_size_set;
 
 		if (target_type == CalibrationTargetType::DOT_TARGET)
 		{
-			found = detectDots(image_path, points, grid_indices, mono_image_size, mono_image_size_set);
+			found = detectDots(image_path, points, grid_indices, size, size_set);
 		}
 		else
 		{
-			found = detectCorners(image_path, points, mono_image_size, mono_image_size_set);
+			found = detectCorners(image_path, points, size, size_set);
 			if (found)
 			{
 				grid_indices.resize(object_points_template.size());
@@ -642,6 +656,8 @@ namespace opencorr
 			return false;
 		}
 
+		mono_image_size = size;
+		mono_image_size_set = true;
 		mono_image_points.push_back(points);
 		mono_grid_indices.push_back(grid_indices);
 		return true;
@@ -669,18 +685,20 @@ namespace opencorr
 		std::vector<int> left_indices, right_indices;
 		bool left_found, right_found;
 		std::string left_problem;
+		cv::Size left_size = left_image_size, right_size = right_image_size; //kept only if the pair is, as in addImage()
+		bool left_size_set = left_image_size_set, right_size_set = right_image_size_set;
 
 		if (target_type == CalibrationTargetType::DOT_TARGET)
 		{
-			left_found = detectDots(left_image_path, left_points, left_indices, left_image_size, left_image_size_set);
+			left_found = detectDots(left_image_path, left_points, left_indices, left_size, left_size_set);
 			left_problem = last_problem;
-			right_found = detectDots(right_image_path, right_points, right_indices, right_image_size, right_image_size_set);
+			right_found = detectDots(right_image_path, right_points, right_indices, right_size, right_size_set);
 		}
 		else
 		{
-			left_found = detectCorners(left_image_path, left_points, left_image_size, left_image_size_set);
+			left_found = detectCorners(left_image_path, left_points, left_size, left_size_set);
 			left_problem = last_problem;
-			right_found = detectCorners(right_image_path, right_points, right_image_size, right_image_size_set);
+			right_found = detectCorners(right_image_path, right_points, right_size, right_size_set);
 			if (left_found)
 			{
 				left_indices.resize(object_points_template.size());
@@ -736,6 +754,9 @@ namespace opencorr
 			return refuse(std::string("too few common points between left/right images (") + std::to_string(common_indices.size()) + "/" + std::to_string(object_points_template.size()) + "): " + left_image_path + " / " + right_image_path);
 		}
 
+		left_image_size = left_size;
+		right_image_size = right_size;
+		left_image_size_set = right_image_size_set = true;
 		stereo_left_points.push_back(common_left);
 		stereo_right_points.push_back(common_right);
 		stereo_grid_indices.push_back(common_indices);

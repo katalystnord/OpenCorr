@@ -189,8 +189,8 @@ namespace opencorr
 		//check if the position of POI is too close to the boundary
 		if ((int)poi->x < subset_radius_x || (int)poi->x >= ref_img->width - subset_radius_x
 			|| (int)poi->y < subset_radius_y || (int)poi->y >= ref_img->height - subset_radius_y
-			|| int(poi->x + initial_displacement.x) < subset_radius_x || int(poi->x + initial_displacement.x) >= ref_img->width - subset_radius_x
-			|| int(poi->y + initial_displacement.y) < subset_radius_y || int(poi->y + initial_displacement.y) >= ref_img->height - subset_radius_y)
+			|| int(poi->x + initial_displacement.x) < subset_radius_x || int(poi->x + initial_displacement.x) >= tar_img->width - subset_radius_x
+			|| int(poi->y + initial_displacement.y) < subset_radius_y || int(poi->y + initial_displacement.y) >= tar_img->height - subset_radius_y)
 		{
 			return;
 		}

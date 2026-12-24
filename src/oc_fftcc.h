@@ -51,6 +51,10 @@ namespace opencorr
 	//Z. Jiang et al, Optics and Lasers in Engineering (2015) 65: 93-102.
 	//https://doi.org/10.1016/j.optlaseng.2014.06.011
 
+	//⚑ A starting guess, not a measurement. A point it cannot place (its subset off either
+	//image, or wholly masked) is handed back as it came, zncc 0, for the solver that
+	//follows to judge: a failure code here would have ICGN refuse points it can solve from
+	//the guess they already had. Used alone, take zncc 0 as not measured.
 	class FFTCC2D : public DIC
 	{
 	private:

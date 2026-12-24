@@ -512,11 +512,11 @@ namespace opencorr
 			result.projective = projective;
 			result.projective_rms = account(projective, keep_h, perspective, used_h);
 		}
-		if (similar) result.transform = fine;
 
 		result.perspective = perspective;
 		result.refined_used = perspective ? used_h : used;
 		if (result.refined_used < min_refined) return result;
+		if (similar) result.transform = fine; //not before: a refused alignment holds no camera move
 		result.residual_rms = perspective ? result.projective_rms : rms;
 		result.status = AlignmentStatus::ok;
 		return result;

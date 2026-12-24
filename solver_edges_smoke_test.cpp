@@ -1,0 +1,325 @@
+/*
+ Local build-verification test for what the 2D solvers do where an image, a
+ mask or a guess ends: the cases found by the review of 2026-12-24. Each was
+ seen to fail on the engine as it was.
+
+ 1. SimplexMatch2D on dots over black. A bicubic B-spline undershoots below zero
+    beside a bright dot, and "is it negative" read that as off the image: 121 of
+    121 points up to 0.56 px wrong, none flagged. ICGN had lost the same test.
+ 2. A subset partly off the target is refused by every solver. IC-LM and NR
+    blended the sentinel in as intensity: 18 of 24 points wrong and unflagged.
+ 3. FFTCC2D on a target smaller than the reference read outside the target.
+ 4. A displacement larger than the reference is no fault: the two images need
+    not be the same size, nor the camera in the same place. Every solver, and
+    SessionAlignment2D, which lost all 361 of its subsets at a shift of 420 px.
+ 5. EpipolarSearch on more ambient threads than it was made for ended the
+    process, and it took a mask and ignored it.
+ 6. SequenceTracker2D does not re-anchor under a mask: the mask describes the
+    first reference, and on the next was up to 0.71 px wrong round a hole.
+ 7. Strain and RegionFit2D settings changed after prepare() are the ones used.
+ 8. A refused SessionAlignment2D hands back no camera move.
+*/
+
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <functional>
+#include <limits>
+#include <random>
+#include <vector>
+
+#include "opencorr.h"
+
+using namespace opencorr;
+
+namespace
+{
+	int failures = 0;
+
+	void check(bool ok, const std::string& what)
+	{
+		printf("%s  %s\n", ok ? "PASS" : "FAIL", what.c_str());
+		if (!ok) failures++;
+	}
+
+	struct Dot { double x, y, r; };
+
+	std::vector<Dot> dots(int w, int h, double density, int seed = 7)
+	{
+		std::mt19937 rng(seed);
+		std::uniform_real_distribution<double> u(0, 1);
+		std::vector<Dot> d;
+		for (int i = 0; i < w * h * density; i++) d.push_back({ u(rng) * w, u(rng) * h, 1.6 + 1.2 * u(rng) });
+		return d;
+	}
+
+	//where(x, y) says which place of the scene the pixel sees; outside w x h it is bare
+	typedef std::function<Point2D(double, double)> Where;
+
+	Image2D render(int width, int height, const std::vector<Dot>& scene, int w, int h, const Where& where, float ground = 10.f)
+	{
+		const int cell = 8, nx = w / cell + 1, ny = h / cell + 1;
+		std::vector<std::vector<int>> grid(nx * ny);
+		for (size_t i = 0; i < scene.size(); i++)
+			grid[(int)(scene[i].y / cell) * nx + (int)(scene[i].x / cell)].push_back((int)i);
+		Image2D img(width, height);
+		for (int y = 0; y < height; y++)
+			for (int x = 0; x < width; x++)
+			{
+				const Point2D p = where(x, y);
+				double v = 0;
+				const int cx = (int)std::floor(p.x / cell), cy = (int)std::floor(p.y / cell);
+				for (int j = std::max(0, cy - 1); j <= std::min(ny - 1, cy + 1); j++)
+					for (int i = std::max(0, cx - 1); i <= std::min(nx - 1, cx + 1); i++)
+						for (int k : grid[j * nx + i])
+						{
+							const double d = std::hypot(p.x - scene[k].x, p.y - scene[k].y);
+							v = std::max(v, 1.0 / (1.0 + std::exp((d - scene[k].r) * 4)));
+						}
+				img.eg_mat(y, x) = (float)(ground + (230 - ground) * v);
+				img.cv_mat.at<uchar>(y, x) = (uchar)std::lround(img.eg_mat(y, x)); //what SIFT reads
+			}
+		return img;
+	}
+
+	Where shifted(double u, double v)
+	{
+		return [=](double x, double y) { return Point2D(float(x - u), float(y - v)); };
+	}
+
+	struct Tally { int right = 0, wrong = 0, flagged = 0; };
+
+	Tally tally(const std::vector<POI2D>& queue, double u, double v)
+	{
+		Tally t;
+		for (const POI2D& p : queue)
+		{
+			if (p.result.zncc < 0) t.flagged++;
+			else if (std::hypot(p.deformation.u - u, p.deformation.v - v) < 0.1) t.right++;
+			else t.wrong++;
+		}
+		return t;
+	}
+
+	std::string text(const char* name, const Tally& t)
+	{
+		return std::string(name) + ": " + std::to_string(t.right) + " right, " + std::to_string(t.wrong)
+			+ " wrong and unflagged, " + std::to_string(t.flagged) + " flagged";
+	}
+
+	//every solver on the same points
+	std::vector<std::pair<const char*, Tally>> solveAll(Image2D& ref, Image2D& tar, const std::vector<POI2D>& queue, double u, double v)
+	{
+		std::vector<std::pair<const char*, Tally>> out;
+		auto run = [&](const char* name, DIC& solver) {
+			std::vector<POI2D> q = queue;
+			solver.setImages(ref, tar);
+			solver.prepare();
+			solver.compute(q);
+			out.push_back({ name, tally(q, u, v) });
+		};
+		ICGN2D1 a(12, 12, 0.001f, 30, 4);
+		ICGN2D2 b(12, 12, 0.001f, 30, 4);
+		ICLM2D1 c(12, 12, 0.001f, 30, 4);
+		ICLM2D2 d(12, 12, 0.001f, 30, 4);
+		NR2D1 e(12, 12, 0.001f, 30, 4);
+		SimplexMatch2D f(12, 12, 4);
+		f.setIteration(300, 0.00001f);
+		run("ICGN2D1", a);
+		run("ICGN2D2", b);
+		run("ICLM2D1", c);
+		run("ICLM2D2", d);
+		run("NR2D1", e);
+		run("Simplex", f);
+		return out;
+	}
+}
+
+int main()
+{
+	setvbuf(stdout, nullptr, _IONBF, 0); //what passed before a crash is still said
+	omp_set_num_threads(4);
+	const int W = 300, H = 300;
+	const std::vector<Dot> scene = dots(W, H, 0.02);
+
+	{ //1
+		Image2D ref = render(W, H, scene, W, H, shifted(0, 0), 0.f), tar = render(W, H, scene, W, H, shifted(2.37, -1.42), 0.f);
+		std::vector<POI2D> q;
+		for (int y = 40; y < 260; y += 20)
+			for (int x = 40; x < 260; x += 20)
+			{
+				POI2D p(x, y);
+				p.deformation.u = 2;
+				p.deformation.v = -1;
+				q.push_back(p);
+			}
+		SimplexMatch2D simplex(16, 16, 4);
+		simplex.setIteration(300, 0.00001f);
+		simplex.setImages(ref, tar);
+		simplex.prepare();
+		simplex.compute(q);
+		const Tally t = tally(q, 2.37, -1.42);
+		check(t.wrong == 0 && t.right > 110, "1. dots over black, " + text("Simplex", t));
+	}
+
+	Image2D ref = render(W, H, scene, W, H, shifted(0, 0));
+
+	{ //2: the target shows the same movement, and the subset hangs 3 to 6 px over its edge
+		Image2D tar = render(W, H, scene, W, H, shifted(9.4, 0.3));
+		std::vector<POI2D> q;
+		for (int x : { 281, 284 })
+			for (int y = 30; y < 270; y += 20)
+			{
+				POI2D p(x, y);
+				p.deformation.u = 9;
+				q.push_back(p);
+			}
+		for (const auto& r : solveAll(ref, tar, q, 9.4, 0.3))
+			check(r.second.flagged == (int)q.size(), "2. partly off the target, " + text(r.first, r.second));
+	}
+
+	{ //3
+		Image2D small = render(200, 200, scene, W, H, shifted(0, 0));
+		FFTCC2D fftcc(16, 16, 4);
+		fftcc.setImages(ref, small);
+		fftcc.prepare();
+		POI2D off(230, 230), on(120, 120);
+		fftcc.compute(&off);
+		fftcc.compute(&on);
+		check(off.deformation.u == 0 && off.deformation.v == 0 && off.result.zncc == 0, "3. a point off a smaller target is left alone by FFTCC2D");
+		check(on.result.zncc > 0.99f, "3. and one on it is found");
+		//and a target larger than the reference is searched past the reference's own size
+		Image2D large = render(700, 700, scene, W, H, shifted(380, 350));
+		fftcc.setImages(ref, large);
+		fftcc.prepare();
+		POI2D far(150, 150);
+		far.deformation.u = 377;
+		far.deformation.v = 352;
+		fftcc.compute(&far);
+		check(far.deformation.u == 380 && far.deformation.v == 350, "3. a point beyond the reference's size is found on a larger target");
+	}
+
+	{ //4
+		Image2D tar = render(800, 760, scene, W, H, shifted(420.3, 390.6));
+		std::vector<POI2D> q;
+		for (int y = 40; y < 260; y += 40)
+			for (int x = 40; x < 260; x += 40)
+			{
+				POI2D p(x, y);
+				p.deformation.u = 420;
+				p.deformation.v = 391;
+				q.push_back(p);
+			}
+		for (const auto& r : solveAll(ref, tar, q, 420.3, 390.6))
+			check(r.second.right == (int)q.size(), "4. moved further than the reference is wide, " + text(r.first, r.second));
+		POI2D wild(150, 150);
+		wild.deformation.u = std::numeric_limits<float>::infinity();
+		for (const auto& r : solveAll(ref, tar, { wild }, 0, 0))
+			check(r.second.flagged == 1, std::string("4. an infinite guess is refused, ") + r.first);
+
+		SessionAlignment2D align(16, 20, 4);
+		align.setImages(ref, tar);
+		const AlignmentResult a = align.compute();
+		check(a.status == AlignmentStatus::ok && std::fabs(a.transform.tx - 420.3) < 0.01 && std::fabs(a.transform.ty - 390.6) < 0.01,
+			"4. SessionAlignment2D follows a camera that moved as far (used " + std::to_string(a.refined_used) + " of " + std::to_string(a.refined_points) + ")");
+
+		//8
+		align.setMinimums(8, a.refined_points);
+		Image2D uneven = render(800, 760, scene, W, H, [](double x, double y) { return Point2D(float(x - 420.3), float(y - 390.6 - (x > 650 ? 3 : 0))); });
+		align.setImages(ref, uneven);
+		const AlignmentResult refused = align.compute();
+		check(refused.status == AlignmentStatus::too_few_ground_points && refused.transform.tx == 0 && refused.transform.scale == 1,
+			"8. a refused alignment hands back no camera move");
+	}
+
+	{ //5
+		Image2D tar = render(W, H, scene, W, H, shifted(-5, 0));
+		CameraIntrinsics in{};
+		in.fx = in.fy = 1000;
+		in.cx = in.cy = 150;
+		CameraExtrinsics here{}, there{};
+		there.tx = -50;
+		Calibration left(in, here), right(in, there);
+		left.prepare(H, W);
+		right.prepare(H, W);
+		EpipolarSearch search(left, right, 2);
+		search.setImages(ref, tar);
+		search.setSearch(10, 2);
+		search.setParallax(Point2D(-5.f, 0.f));
+		search.createICGN(12, 12, 0.05f, 5);
+		search.prepare();
+		omp_set_num_threads(6);
+		POI2D p(150, 150);
+		search.compute(&p);
+		omp_set_num_threads(4);
+		check(std::fabs(p.deformation.u + 5) < 0.1 && p.result.zncc > 0.9f, "5. EpipolarSearch made for 2 threads runs where 6 are to be had");
+
+		OrderedRegion2D nothing;
+		ValidPixelMask2D none(nothing, W, H, 0);
+		search.setValidPixels(&none);
+		search.prepare();
+		POI2D masked(150, 150);
+		search.compute(&masked);
+		check(masked.result.zncc == (float)STATUS_TOO_FEW_VALID_PIXELS, "5. and keeps to the mask it is given");
+	}
+
+	{ //6
+		const std::vector<Dot> behind = dots(W, H, 0.02, 99);
+		std::vector<Image2D> frames;
+		for (int k = 0; k < 6; k++)
+		{
+			const double s = 1.3 * k;
+			Image2D frame = render(W, H, scene, W, H, shifted(s, 0)), back = render(W, H, behind, W, H, shifted(0, 0));
+			for (int y = 0; y < H; y++)
+				for (int x = 0; x < W; x++)
+					if (std::hypot(x - s - 150, y - 150.0) <= 20) frame.eg_mat(y, x) = back.eg_mat(y, x);
+			frames.push_back(frame);
+		}
+		OrderedRegion2D region;
+		region.add(std::make_unique<Polygon2D>(std::vector<int>{ 0, W - 1, W - 1, 0 }, std::vector<int>{ 0, 0, H - 1, H - 1 }));
+		region.cut(std::make_unique<Circle2D>(150, 150, 20.f));
+		ValidPixelMask2D mask(region, W, H, 2);
+		ICGN2D1 icgn(12, 12, 0.001f, 30, 4);
+		icgn.setValidPixels(&mask);
+		SequenceTracker2D tracker;
+		tracker.setReferenceUpdateEnabled(true);
+		tracker.setUpdateZnccThreshold(1.1f); //every frame, if it may
+		tracker.setJumpTolerance(50);
+		std::vector<POI2D> q;
+		for (int a = 0; a < 360; a += 10)
+			q.push_back(POI2D((int)(150 + 30 * std::cos(a * 0.0174533)), (int)(150 + 30 * std::sin(a * 0.0174533))));
+		tracker.compute(frames, q, icgn);
+		const Tally t = tally(q, 6.5, 0);
+		check(t.right == (int)q.size(), "6. a masked sequence keeps its reference, " + text("tracker", t));
+	}
+
+	{ //7: a sheared field, so no plane but the right one fits it, on a 10 px grid
+		std::vector<POI2D> field;
+		for (int y = 0; y < 20; y++)
+			for (int x = 0; x < 20; x++)
+			{
+				POI2D p(x * 10, y * 10);
+				p.deformation.u = 1e-5f * x * x * 100;
+				p.result.zncc = 1.f;
+				field.push_back(p);
+			}
+		Strain changed(15.f, 5, 4), fresh(60.f, 5, 4);
+		std::vector<POI2D> a = field, b = field;
+		changed.prepare(a);
+		changed.setSubregionRadius(60.f);
+		changed.compute(a);
+		fresh.prepare(b);
+		fresh.compute(b);
+		check(a[210].strain_reach == b[210].strain_reach && b[210].strain_reach > 50, "7. a strain radius set after prepare() is the one used");
+		Strain few(12.f, 3, 4);
+		std::vector<POI2D> c = field;
+		few.prepare(c);
+		few.setNeighborMin(9);
+		c[210].strain.exx = -7.f;
+		few.compute(c);
+		check(c[210].strain.exx != -7.f, "7. and so is the fewest neighbors");
+	}
+
+	printf("%d failure(s)\n", failures);
+	return failures == 0 ? 0 : 1;
+}

@@ -328,18 +328,13 @@ namespace opencorr
 					instance->tar_subset->eg_mat(r, c) = 0.f;
 					continue;
 				}
-				//BicubicBspline::compute() returns exactly -1.f (not NaN, not an exception) for
-				//out-of-range coordinates -- a real pixel intensity is never negative, so this
-				//is an unambiguous, cheap way to detect it without duplicating its bounds test.
-				//If only PART of the warped window leaves the image (a deformation guess that
-				//pushes some but not all sample points out of bounds), the resulting subset
-				//isn't uniform, so the tar_mean_norm<=0.f guard below would never catch this on
-				//its own -- without this check, the fabricated -1 values would silently blend
-				//into the cost as if they were real intensities and bias the optimizer. Note:
-				//ICGN2D1::compute() and Uncertainty2D::znssd() share this same exposure (same
-				//BicubicBspline sentinel convention) and are not guarded here since fixing them
-				//is outside this port's scope -- flagged separately for follow-up.
-				if (sample < 0.f)
+				//Off the target the interpolator returns its OUT_OF_BOUNDS sentinel. If only part of
+				//the warped window is off, the subset is not uniform and the norm check below never
+				//sees it, so it is looked for here. ⚑ Compared for equality, not "is it negative":
+				//a bicubic B-spline undershoots below zero beside a bright dot on black, and that
+				//test refused the true position (0.56 px wrong at zncc 0.95; see oc_icgn.cpp).
+				const float out_of_bounds = BicubicBspline::OUT_OF_BOUNDS;
+				if (sample == out_of_bounds)
 				{
 					return 1e10f;
 				}
@@ -368,8 +363,7 @@ namespace opencorr
 
 		if (poi->y - subset_ry < 0 || poi->x - subset_rx < 0
 			|| poi->y + subset_ry > ref_img->height - 1 || poi->x + subset_rx > ref_img->width - 1
-			|| std::fabs(poi->deformation.u) >= ref_img->width || std::fabs(poi->deformation.v) >= ref_img->height
-			|| std::isnan(poi->deformation.u) || std::isnan(poi->deformation.v)
+			|| !std::isfinite(poi->deformation.u) || !std::isfinite(poi->deformation.v)
 			|| std::isnan(poi->deformation.ux) || std::isnan(poi->deformation.uy)
 			|| std::isnan(poi->deformation.vx) || std::isnan(poi->deformation.vy))
 		{

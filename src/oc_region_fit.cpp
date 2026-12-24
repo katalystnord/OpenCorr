@@ -85,8 +85,6 @@ namespace opencorr
 			instance_pool[i]->clear();
 
 			instance_pool[i]->assignPoints(*neighbor_reliable);
-			instance_pool[i]->setSearchRadius(neighbor_search_radius);
-			instance_pool[i]->setSearchK(neighbor_number_min);
 			instance_pool[i]->constructKdTree();
 		}
 	}
@@ -104,7 +102,7 @@ namespace opencorr
 
 		//search the neighbor POIs in a region of given radius
 		std::vector<nanoflann::ResultItem<uint32_t, float>> current_matches;
-		int neighbor_num = neighbor_search->radiusSearch(current_point, current_matches);
+		int neighbor_num = neighbor_search->radiusSearch(current_point, neighbor_search_radius, current_matches);
 
 		if (neighbor_num >= neighbor_number_min)
 		{
@@ -117,7 +115,7 @@ namespace opencorr
 		{
 			std::vector<uint32_t> k_neighbor_idx;
 			std::vector<float> squared_distance;
-			neighbor_num = neighbor_search->knnSearch(current_point, k_neighbor_idx, squared_distance);
+			neighbor_num = neighbor_search->knnSearch(current_point, neighbor_number_min, k_neighbor_idx, squared_distance);
 			for (int i = 0; i < neighbor_num; i++)
 			{
 				pois_fit.emplace_back((*neighbor_reliable)[k_neighbor_idx[i]]);
@@ -242,8 +240,6 @@ namespace opencorr
 			instance_pool[i]->clear();
 
 			instance_pool[i]->assignPoints(*neighbor_reliable);
-			instance_pool[i]->setSearchRadius(neighbor_search_radius);
-			instance_pool[i]->setSearchK(neighbor_number_min);
 			instance_pool[i]->constructKdTree();
 		}
 	}
@@ -261,7 +257,7 @@ namespace opencorr
 
 		//search the neighbor POIs in a region of given radius
 		std::vector<nanoflann::ResultItem<uint32_t, float>> current_matches;
-		int neighbor_num = neighbor_search->radiusSearch(current_point, current_matches);
+		int neighbor_num = neighbor_search->radiusSearch(current_point, neighbor_search_radius, current_matches);
 
 		if (neighbor_num >= neighbor_number_min)
 		{
@@ -274,7 +270,7 @@ namespace opencorr
 		{
 			std::vector<uint32_t> k_neighbor_idx;
 			std::vector<float> squared_distance;
-			neighbor_num = neighbor_search->knnSearch(current_point, k_neighbor_idx, squared_distance);
+			neighbor_num = neighbor_search->knnSearch(current_point, neighbor_number_min, k_neighbor_idx, squared_distance);
 			for (int i = 0; i < neighbor_num; i++)
 			{
 				pois_fit.emplace_back((*neighbor_reliable)[k_neighbor_idx[i]]);

@@ -165,8 +165,7 @@ namespace opencorr
 
 		if (poi->y - subset_ry < 0 || poi->x - subset_rx < 0
 			|| poi->y + subset_ry > ref_img->height - 1 || poi->x + subset_rx > ref_img->width - 1
-			|| fabs(poi->deformation.u) >= ref_img->width || fabs(poi->deformation.v) >= ref_img->height
-			|| poi->result.zncc < 0 || std::isnan(poi->deformation.u) || std::isnan(poi->deformation.v))
+			|| !std::isfinite(poi->deformation.u) || !std::isfinite(poi->deformation.v) || poi->result.zncc < 0)
 		{
 			poi->result.zncc = poi->result.zncc >= 0 ? (float)STATUS_INVALID_SUBSET_OR_GUESS : poi->result.zncc;
 			return;
@@ -265,16 +264,17 @@ namespace opencorr
 			}
 
 			//a sample off the target is the interpolator's OUT_OF_BOUNDS sentinel; a masked
-			//pixel takes no part, so it may leave the image, and a valid one may not. The
-			//unmasked path is left as upstream has it.
-			if (masked)
+			//pixel takes no part, so it may leave the image, and a valid one may not.
+			//Unmasked as well since 2026-12-24: blended in as intensity, it gave answers up to
+			//0.31 px wrong with nothing to show it.
+			const float out_of_bounds = BicubicBspline::OUT_OF_BOUNDS;
+			const bool off_image = masked
+				? ((iclm->tar_subset->eg_mat.array() == out_of_bounds) && (iclm->ref_subset->weight.array() > 0.f)).any()
+				: (iclm->tar_subset->eg_mat.array() == out_of_bounds).any();
+			if (off_image)
 			{
-				const float out_of_bounds = BicubicBspline::OUT_OF_BOUNDS;
-				if (((iclm->tar_subset->eg_mat.array() == out_of_bounds) && (iclm->ref_subset->weight.array() > 0.f)).any())
-				{
-					poi->result.zncc = (float)STATUS_INVALID_SUBSET_OR_GUESS;
-					return;
-				}
+				poi->result.zncc = (float)STATUS_INVALID_SUBSET_OR_GUESS;
+				return;
 			}
 
 			float tar_mean_norm = masked
@@ -549,8 +549,7 @@ namespace opencorr
 
 		if (poi->y - subset_ry < 0 || poi->x - subset_rx < 0
 			|| poi->y + subset_ry > ref_img->height - 1 || poi->x + subset_rx > ref_img->width - 1
-			|| fabs(poi->deformation.u) >= ref_img->width || fabs(poi->deformation.v) >= ref_img->height
-			|| poi->result.zncc < 0 || std::isnan(poi->deformation.u) || std::isnan(poi->deformation.v))
+			|| !std::isfinite(poi->deformation.u) || !std::isfinite(poi->deformation.v) || poi->result.zncc < 0)
 		{
 			poi->result.zncc = poi->result.zncc >= 0 ? (float)STATUS_INVALID_SUBSET_OR_GUESS : poi->result.zncc;
 			return;
@@ -656,16 +655,17 @@ namespace opencorr
 			}
 
 			//a sample off the target is the interpolator's OUT_OF_BOUNDS sentinel; a masked
-			//pixel takes no part, so it may leave the image, and a valid one may not. The
-			//unmasked path is left as upstream has it.
-			if (masked)
+			//pixel takes no part, so it may leave the image, and a valid one may not.
+			//Unmasked as well since 2026-12-24: blended in as intensity, it gave answers up to
+			//0.31 px wrong with nothing to show it.
+			const float out_of_bounds = BicubicBspline::OUT_OF_BOUNDS;
+			const bool off_image = masked
+				? ((iclm->tar_subset->eg_mat.array() == out_of_bounds) && (iclm->ref_subset->weight.array() > 0.f)).any()
+				: (iclm->tar_subset->eg_mat.array() == out_of_bounds).any();
+			if (off_image)
 			{
-				const float out_of_bounds = BicubicBspline::OUT_OF_BOUNDS;
-				if (((iclm->tar_subset->eg_mat.array() == out_of_bounds) && (iclm->ref_subset->weight.array() > 0.f)).any())
-				{
-					poi->result.zncc = (float)STATUS_INVALID_SUBSET_OR_GUESS;
-					return;
-				}
+				poi->result.zncc = (float)STATUS_INVALID_SUBSET_OR_GUESS;
+				return;
 			}
 
 			float tar_mean_norm = masked
