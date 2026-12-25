@@ -8,7 +8,10 @@ find_package(OpenCV REQUIRED)
 find_package(OpenMP REQUIRED)
 find_package(Eigen3 REQUIRED)
 
-file(GLOB OPENCORR_SOURCES "src/*.cpp")
+# CONFIGURE_DEPENDS: a build made before a file was added looks again, instead of
+# failing to link without it.
+file(GLOB OPENCORR_SOURCES CONFIGURE_DEPENDS "src/*.cpp")
+
 # Coverage instrumentation, for tools/coverage.sh.
 #
 # ⚑ This block must stay ABOVE add_library() below. add_compile_options() only
