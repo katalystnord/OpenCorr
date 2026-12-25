@@ -40,4 +40,24 @@ the condition number removed, because the factorization already refuses every
 singular case above.
 
 Not honored yet: masks, per-point subset sizes, second-order shape functions.
-Not measured yet: any graphics card.
+
+## On a graphics card (2026-12-25)
+
+Radeon RX 9070 (RADV) against the CPU engine on 24 threads, three runs, subset
+33 px. Other work was using the processor (load 17 before the first run), so the
+CPU times, and with them the ratios, are not those of an idle machine.
+
+| | 9845 points | 210749 points |
+|---|---|---|
+| solve, CPU | 0.094 to 0.123 s | 2.08 to 2.39 s |
+| solve, card | 0.012 s | 0.065 to 0.068 s |
+| solve and reliability, CPU | 0.23 to 0.27 s | 4.7 to 5.3 s |
+| solve and reliability, card | 0.016 to 0.017 s | 0.098 to 0.100 s |
+
+Copying to the card and back is in the card's times; reading the images and
+finding the starting guesses is in neither.
+
+Movement agrees within 2e-4 px at every point both solve. Status differs at 0 of
+9845 points and at 4 of 210749: all four stopped at the limit of 10 iterations, at
+a correlation of 0.787, solved on one side and not converged on the other. The
+longest single piece of work held the card for 38 ms.
