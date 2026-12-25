@@ -54,17 +54,8 @@ namespace opencorr
 
 	//bicubic B-spline interpolation
 	BicubicBspline::BicubicBspline(Image2D& image)
-		: coefficient(nullptr)
 	{
 		setImage(image);
-	}
-
-	BicubicBspline::~BicubicBspline()
-	{
-		if (coefficient != nullptr)
-		{
-			delete4D(coefficient);
-		}
 	}
 
 	void BicubicBspline::setImage(Image2D& image)
@@ -83,101 +74,34 @@ namespace opencorr
 
 	void BicubicBspline::prepare()
 	{
-		if (coefficient != nullptr)
-		{
-			delete4D(coefficient);
-		}
-		coefficient = new4D(height, width, 4, 4);
-
-#pragma omp parallel for
-		for (int r = 1; r < height - 2; r++)
-		{
-			for (int c = 1; c < width - 2; c++)
-			{
-				//fill grayscale values into 4x4 grid
-				float mat_q[4][4] = { 0.f };
-				for (int i = 0; i < 4; i++)
-				{
-					for (int j = 0; j < 4; j++) {
-						mat_q[i][j] = interp_img->eg_mat(r - 1 + i, c - 1 + j);
-					}
-				}
-
-				//calculate interpolation coefficient matrix
-				float mat_p[4][4] = { 0.f };
-				for (int k = 0; k < 4; k++)
-				{
-					for (int l = 0; l < 4; l++)
-					{
-						for (int m = 0; m < 4; m++)
-						{
-							for (int n = 0; n < 4; n++)
-							{
-								mat_p[k][l] += BC_MATRIX[l][m] * BC_MATRIX[k][n] * mat_q[n][m];
-							}
-						}
-					}
-				}
-
-				//rearrange the order of coefficient matrix
-				for (int k = 0; k < 4; k++)
-				{
-					for (int l = 0; l < 4; l++)
-					{
-						coefficient[r][c][k][l] = mat_p[3 - k][3 - l];
-					}
-				}
-			}
-		}
+		samples.resize((size_t)width * height);
+		Eigen::Map<Eigen::Matrix<float, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>>(samples.data(), height, width) = interp_img->eg_mat;
 	}
 
 	float BicubicBspline::compute(Point2D& location)
 	{
+		//written so that a NaN is out of bounds
+		if (!(location.x >= 1 && location.y >= 1 && location.x < width - 2 && location.y < height - 2))
+		{
+			return OUT_OF_BOUNDS;
+		}
+		const int x = (int)location.x;
+		const int y = (int)location.y;
+		float along[4], down[4];
+		bicubicWeights(location.x - x, along);
+		bicubicWeights(location.y - y, down);
+
+		//Counted from the sample just before the place, whose own rounding would otherwise be
+		//that of a gray value; the four weights along each direction come to one.
+		const float* row = samples.data() + (size_t)(y - 1) * width + x - 1;
+		const float middle = row[(size_t)width + 1];
 		float value = 0.f;
-		if (location.x < 1 || location.y < 1
-			|| location.x >= width - 2 || location.y >= height - 2
-			|| std::isnan(location.x) || std::isnan(location.y))
+		for (int i = 0; i < 4; i++, row += width)
 		{
-			value = OUT_OF_BOUNDS;
+			value += down[i] * (along[0] * (row[0] - middle) + along[1] * (row[1] - middle)
+				+ along[2] * (row[2] - middle) + along[3] * (row[3] - middle));
 		}
-		else
-		{
-			int x_integral = floor(location.x);
-			int y_integral = floor(location.y);
-
-			float x_decimal = location.x - x_integral;
-			float y_decimal = location.y - y_integral;
-
-			float x2_decimal = x_decimal * x_decimal;
-			float y2_decimal = y_decimal * y_decimal;
-
-			float x3_decimal = x2_decimal * x_decimal;
-			float y3_decimal = y2_decimal * y_decimal;
-
-			float**& local_coefficient = coefficient[y_integral][x_integral];
-
-			value = local_coefficient[0][0]
-				+ local_coefficient[0][1] * x_decimal
-				+ local_coefficient[0][2] * x2_decimal
-				+ local_coefficient[0][3] * x3_decimal
-
-				+ local_coefficient[1][0] * y_decimal
-				+ local_coefficient[1][1] * y_decimal * x_decimal
-				+ local_coefficient[1][2] * y_decimal * x2_decimal
-				+ local_coefficient[1][3] * y_decimal * x3_decimal
-
-				+ local_coefficient[2][0] * y2_decimal
-				+ local_coefficient[2][1] * y2_decimal * x_decimal
-				+ local_coefficient[2][2] * y2_decimal * x2_decimal
-				+ local_coefficient[2][3] * y2_decimal * x3_decimal
-
-				+ local_coefficient[3][0] * y3_decimal
-				+ local_coefficient[3][1] * y3_decimal * x_decimal
-				+ local_coefficient[3][2] * y3_decimal * x2_decimal
-				+ local_coefficient[3][3] * y3_decimal * x3_decimal;
-		}
-
-		return value;
+		return middle + value;
 	}
 
 

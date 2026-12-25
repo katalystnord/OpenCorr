@@ -108,23 +108,26 @@ namespace opencorr
 	template <class Real = float>
 	Real**** new4D(int dimension1, int dimension2, int dimension3, int dimension4) //array[dimension1][dimension2][dimension3][dimension4]
 	{
-		Real**** ptr = nullptr;
-		Real* ptr1d = (Real*)calloc(dimension1 * dimension2 * dimension3 * dimension4, sizeof(Real));
-		Real** ptr2d = (Real**)malloc(dimension1 * dimension2 * dimension3 * sizeof(Real*));
-		Real*** ptr3d = (Real***)malloc(dimension1 * dimension2 * sizeof(Real**));
-		ptr = (Real****)malloc(dimension1 * sizeof(Real***));
+		const size_t rows = (size_t)dimension1 * dimension2;
+		Real* ptr1d = allocateArray<Real>(rows * dimension3 * dimension4);
+		Real** ptr2d = allocateArray<Real*>(rows * dimension3);
+		Real*** ptr3d = allocateArray<Real**>(rows);
+		Real**** ptr = allocateArray<Real***>(dimension1);
+		ptr[0] = ptr3d;
+		ptr3d[0] = ptr2d;
+		ptr2d[0] = ptr1d;
 
+		for (size_t i = 0; i < rows * dimension3; i++)
+		{
+			ptr2d[i] = ptr1d + i * dimension4;
+		}
+		for (size_t i = 0; i < rows; i++)
+		{
+			ptr3d[i] = ptr2d + i * dimension3;
+		}
 		for (int i = 0; i < dimension1; i++)
 		{
-			for (int j = 0; j < dimension2; j++)
-			{
-				for (int k = 0; k < dimension3; k++)
-				{
-					ptr2d[(i * dimension2 + j) * dimension3 + k] = ptr1d + ((i * dimension2 + j) * dimension3 + k) * dimension4;
-				}
-				ptr3d[i * dimension2 + j] = ptr2d + (i * dimension2 + j) * dimension3;
-			}
-			ptr[i] = ptr3d + i * dimension2;
+			ptr[i] = ptr3d + (size_t)i * dimension2;
 		}
 
 		return ptr;

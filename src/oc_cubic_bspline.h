@@ -17,6 +17,8 @@
 #ifndef  _CUBIC_BSPLINE_H_
 #define  _CUBIC_BSPLINE_H_
 
+#include <vector>
+
 #include "oc_interpolation.h"
 
 namespace opencorr
@@ -25,47 +27,36 @@ namespace opencorr
 	//Z. Pan et al, Theoretical and Applied Mechanics Letters (2016) 6(3): 126-130.
 	//https://doi.org/10.1016/j.taml.2016.04.003
 
+	//The weights of the four samples around a place `t` of the way from the second to the third.
+	//B * C of the paper: the cubic B-spline basis times what makes it go through the samples.
+	inline void bicubicWeights(float t, float weight[4])
+	{
+		constexpr float part = 1.f / 336.f;
+		weight[0] = part * t * (-198.f + t * (342.f - 144.f * t));
+		weight[1] = 1.f + part * t * (-18.f + t * (-702.f + 384.f * t));
+		weight[2] = part * t * (270.f + t * (450.f - 384.f * t));
+		weight[3] = part * t * (-54.f + t * (-90.f + 144.f * t));
+	}
+
 	class BicubicBspline : public Interpolation2D
 	{
 	private:
-		float**** coefficient = nullptr;
-
-		//B
-		const float FUNCTION_MATRIX[4][4] =
-		{
-			{ -1.0f / 6.0f, 3.0f / 6.0f, -3.0f / 6.0f, 1.0f / 6.0f },
-			{ 3.0f / 6.0f, -6.0f / 6.0f, 3.0f / 6.0f, 0.0f },
-			{ -3.0f / 6.0f, 0.0f, 3.0f / 6.0f, 0.0f },
-			{ 1.0f / 6.0f, 4.0f / 6.0f, 1.0f / 6.0f, 0.0f }
-		};
-
-		//C
-		const float CONTROL_MATRIX[4][4] =
-		{
-			{ 71.0f / 56.0f, -19.0f / 56.0f, 5.0f / 56.0f, -1.0f / 56.0f },
-			{ -19.0f / 56.0f, 95.0f / 56.0f, -25.0f / 56.0f, 5.0f / 56.0f },
-			{ 5.0f / 56.0f, -25.0f / 56.0f, 95.0f / 56.0f, -19.0f / 56.0f },
-			{ -1.0f / 56.0f, 5.0f / 56.0f, -19.0f / 56.0f, 71.0f / 56.0f }
-		};
-
-		//BC = B * C
-		const float BC_MATRIX[4][4] =
-		{
-			{ -144.0f / 336.0f, 384.0f / 336.0f, -384.0f / 336.0f, 144.0f / 336.0f },
-			{ 342.0f / 336.0f, -702.0f / 336.0f, 450.0f / 336.0f, -90.0f / 336.0f },
-			{ -198.0f / 336.0f, -18.0f / 336.0f, 270.0f / 336.0f, -54.0f / 336.0f },
-			{ 0.0f, 1.0f, 0.0f, 0.0f}
-		};
+		//The target's own values, row by row. The weights of the sixteen around a location
+		//are worked out when it is asked for. A table of coefficients for each pixel stood
+		//here before: 104 bytes a pixel against 4, and slower, being mostly read from memory.
+		std::vector<float> samples;
 
 	public:
 
 		BicubicBspline(Image2D& image);
-		~BicubicBspline();
+		~BicubicBspline() = default;
 
 		void setImage(Image2D& image); //set image to process
 
-		void prepare();
+		void prepare(); //takes the image's values as they are now
 		float compute(Point2D& location);
+
+		const float* data() const { return samples.data(); } //height rows of width
 	};
 
 	//the 3D part of module is the implementation of
