@@ -53,9 +53,9 @@ namespace opencorr
 	{
 	private:
 		std::unique_ptr<Gradient2D4> tar_gradient; //gradient for calculating Hessian matrix of reference subset
-		std::unique_ptr<Interpolation2D> tar_interp; //interpolation for generating target subset during iteration
-		std::unique_ptr<Interpolation2D> tar_interp_x; //interpolation for generating target gradient along axis-x during iteration
-		std::unique_ptr<Interpolation2D> tar_interp_y; //interpolation for generating target gradient along axis-y during iteration
+		std::unique_ptr<BicubicBspline> tar_interp; //interpolation for generating target subset during iteration
+		std::unique_ptr<BicubicBspline> tar_interp_x; //interpolation for generating target gradient along axis-x during iteration
+		std::unique_ptr<BicubicBspline> tar_interp_y; //interpolation for generating target gradient along axis-y during iteration
 
 		float conv_criterion; //convergence criterion: norm of maximum deformation increment in subset
 		float stop_condition; //stop condition: max iteration

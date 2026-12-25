@@ -250,27 +250,10 @@ namespace opencorr
 			}
 
 			//the gradients of the target at the same places
-			for (int r = 0; r < subset_height; r++)
-			{
-				for (int c = 0; c < subset_width; c++)
-				{
-					if (masked && jacobian_weight(r, c) == 0.f)
-					{
-						//takes no part, and may lie off the target
-						fa_nr->tar_gradient_x(r, c) = 0.f;
-						fa_nr->tar_gradient_y(r, c) = 0.f;
-						continue;
-					}
-					int x_local = c - subset_radius_x;
-					int y_local = r - subset_radius_y;
-					Point2D local_coor(x_local, y_local);
-					Point2D warped_coor = p_current.warp(local_coor);
-					Point2D global_coor = fa_nr->tar_subset->center + warped_coor;
-
-					fa_nr->tar_gradient_x(r, c) = tar_interp_x->compute(global_coor);
-					fa_nr->tar_gradient_y(r, c) = tar_interp_y->compute(global_coor);
-				}
-			}
+			//where one is on the target the others are; one that is masked takes no part
+			const Eigen::MatrixXf* counts = masked ? &jacobian_weight : nullptr;
+			sampleWarped(fa_nr->tar_gradient_x, fa_nr->tar_subset->center, *tar_interp_x, p_current, counts);
+			sampleWarped(fa_nr->tar_gradient_y, fa_nr->tar_subset->center, *tar_interp_y, p_current, counts);
 			float tar_mean_norm = masked
 				? fa_nr->tar_subset->maskedZeroMeanNorm(fa_nr->ref_subset->weight, fa_nr->ref_subset->valid_count)
 				: fa_nr->tar_subset->zeroMeanNorm();

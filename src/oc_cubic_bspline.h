@@ -30,14 +30,10 @@ namespace opencorr
 
 	//The weights of the four samples around a place `t` of the way from the second to the third.
 	//B * C of the paper: the cubic B-spline basis times what makes it go through the samples.
-	inline void bicubicWeights(float t, float weight[4])
-	{
-		constexpr float part = 1.f / 336.f;
-		weight[0] = part * t * (-198.f + t * (342.f - 144.f * t));
-		weight[1] = 1.f + part * t * (-18.f + t * (-702.f + 384.f * t));
-		weight[2] = part * t * (270.f + t * (450.f - 384.f * t));
-		weight[3] = part * t * (-54.f + t * (-90.f + 144.f * t));
-	}
+	inline float bicubicWeight0(float t) { return t * (-198.f + t * (342.f - 144.f * t)) * (1.f / 336.f); }
+	inline float bicubicWeight1(float t) { return 1.f + t * (-18.f + t * (-702.f + 384.f * t)) * (1.f / 336.f); }
+	inline float bicubicWeight2(float t) { return t * (270.f + t * (450.f - 384.f * t)) * (1.f / 336.f); }
+	inline float bicubicWeight3(float t) { return t * (-54.f + t * (-90.f + 144.f * t)) * (1.f / 336.f); }
 
 	class BicubicBspline : public Interpolation2D
 	{

@@ -15,6 +15,7 @@
 #include <omp.h>
 
 #include "oc_cubic_bspline.h"
+#include "oc_subset_kernels.h"
 
 namespace opencorr
 {
@@ -87,9 +88,9 @@ namespace opencorr
 		}
 		const int x = (int)location.x;
 		const int y = (int)location.y;
-		float along[4], down[4];
-		bicubicWeights(location.x - x, along);
-		bicubicWeights(location.y - y, down);
+		const float tx = location.x - x, ty = location.y - y;
+		const float along[4] = { bicubicWeight0(tx), bicubicWeight1(tx), bicubicWeight2(tx), bicubicWeight3(tx) };
+		const float down[4] = { bicubicWeight0(ty), bicubicWeight1(ty), bicubicWeight2(ty), bicubicWeight3(ty) };
 
 		//Counted from the sample just before the place, whose own rounding would otherwise be
 		//that of a gray value; the four weights along each direction come to one.
@@ -105,36 +106,96 @@ namespace opencorr
 	}
 
 
-	bool BicubicBspline::sampleRow(const WarpedRow& row, const float* along, int n, const float* weight, float* out) const
+	//Rows are taken in pieces of this many samples, worked out on the stack.
+	static const int PIECE = 64;
+	//A run shorter than this is not worth its start: the sixteen around each sample are then
+	//taken four at a time.
+	static const int SHORT = 6;
+
+	//Neighboring samples mostly fall between neighboring pixels, so along such a run every
+	//weight and every pixel is the next in memory, and they are taken eight at a time.
+	//A run ends where the subset's stretch or turn skips a pixel.
+	OPENCORR_WIDE bool BicubicBspline::sampleRow(const WarpedRow& row, const float* along, int n, const float* weight, float* out) const
 	{
 		const float right = (float)(width - 2), bottom = (float)(height - 2);
 		const size_t line = width;
-		const float* const start = samples.data();
-		for (int i = 0; i < n; i++)
+		for (; n > 0; n -= PIECE, along += PIECE, out += PIECE)
 		{
-			if (weight != nullptr && weight[i] == 0.f)
+			const int m = n < PIECE ? n : PIECE;
+			float x[PIECE], y[PIECE];
+			int inside = 0;
+#pragma omp simd reduction(+:inside)
+			for (int i = 0; i < m; i++)
 			{
-				out[i] = 0.f;
-				continue;
+				x[i] = row.x[0] + along[i] * (row.x[1] + along[i] * row.x[2]);
+				y[i] = row.y[0] + along[i] * (row.y[1] + along[i] * row.y[2]);
+				inside += (x[i] >= 1.f) & (y[i] >= 1.f) & (x[i] < right) & (y[i] < bottom);
 			}
-			const float x = row.x[0] + along[i] * (row.x[1] + along[i] * row.x[2]);
-			const float y = row.y[0] + along[i] * (row.y[1] + along[i] * row.y[2]);
-			if (!(x >= 1.f && y >= 1.f && x < right && y < bottom))
+			if (inside < m)
 			{
-				return false;
+				for (int i = 0; i < m; i++)
+				{
+					if (x[i] >= 1.f && y[i] >= 1.f && x[i] < right && y[i] < bottom) continue;
+					if (weight == nullptr || weight[i] != 0.f) return false;
+					x[i] = y[i] = 1.f; //anywhere: it does not count
+				}
 			}
-			const int column = (int)x, above = (int)y;
-			float wx[4], wy[4], sum[4];
-			bicubicWeights(x - column, wx);
-			bicubicWeights(y - above, wy);
-			const float* s = start + (above - 1) * line + column - 1;
-			const float middle = s[line + 1];
-			for (int k = 0; k < 4; k++)
+
+			int column[PIECE], above[PIECE];
+			float wx[4][PIECE], wy[4][PIECE];
+#pragma omp simd
+			for (int i = 0; i < m; i++)
 			{
-				sum[k] = wy[0] * (s[k] - middle) + wy[1] * (s[k + line] - middle)
-					+ wy[2] * (s[k + 2 * line] - middle) + wy[3] * (s[k + 3 * line] - middle);
+				column[i] = (int)x[i];
+				above[i] = (int)y[i];
+				const float tx = x[i] - column[i], ty = y[i] - above[i];
+				wx[0][i] = bicubicWeight0(tx); wx[1][i] = bicubicWeight1(tx); wx[2][i] = bicubicWeight2(tx); wx[3][i] = bicubicWeight3(tx);
+				wy[0][i] = bicubicWeight0(ty); wy[1][i] = bicubicWeight1(ty); wy[2][i] = bicubicWeight2(ty); wy[3][i] = bicubicWeight3(ty);
 			}
-			out[i] = middle + (wx[0] * sum[0] + wx[1] * sum[1] + wx[2] * sum[2] + wx[3] * sum[3]);
+
+			for (int from = 0, to; from < m; from = to)
+			{
+				for (to = from + 1; to < m && column[to] == column[to - 1] + 1 && above[to] == above[from]; to++);
+				const int length = to - from;
+				const float* const s = samples.data() + (above[from] - 1) * line + column[from] - 1;
+				const float* const middle = s + line + 1;
+				const float *x0 = wx[0] + from, *x1 = wx[1] + from, *x2 = wx[2] + from, *x3 = wx[3] + from;
+				float* const o = out + from;
+				if (length < SHORT)
+				{
+					for (int i = from; i < to; i++)
+					{
+						const float* const p = s + i - from;
+						const float w0 = wy[0][i], w1 = wy[1][i], w2 = wy[2][i], w3 = wy[3][i], here = p[line + 1];
+						float each[4];
+						for (int k = 0; k < 4; k++)
+						{
+							each[k] = w0 * (p[k] - here) + w1 * (p[k + line] - here)
+								+ w2 * (p[k + 2 * line] - here) + w3 * (p[k + 3 * line] - here);
+						}
+						out[i] = here + (wx[0][i] * each[0] + wx[1][i] * each[1] + wx[2][i] * each[2] + wx[3][i] * each[3]);
+					}
+					continue;
+				}
+				float sum[PIECE] = { 0.f };
+				for (int k = 0; k < 4; k++)
+				{
+					const float* const p = s + k * line;
+					const float* const w = wy[k] + from;
+#pragma omp simd
+					for (int i = 0; i < length; i++)
+					{
+						sum[i] += w[i] * (x0[i] * (p[i] - middle[i]) + x1[i] * (p[i + 1] - middle[i])
+							+ x2[i] * (p[i + 2] - middle[i]) + x3[i] * (p[i + 3] - middle[i]));
+					}
+				}
+				for (int i = 0; i < length; i++) o[i] = middle[i] + sum[i];
+			}
+			if (weight != nullptr)
+			{
+				for (int i = 0; i < m; i++) if (weight[i] == 0.f) out[i] = 0.f;
+				weight += PIECE;
+			}
 		}
 		return true;
 	}
@@ -362,40 +423,95 @@ namespace opencorr
 		return value;
 	}
 
-	bool TricubicBspline::sampleRow(const WarpedRow& row, const float* along, int n, const float* weight, float* out) const
+	//as BicubicBspline's
+	OPENCORR_WIDE bool TricubicBspline::sampleRow(const WarpedRow& row, const float* along, int n, const float* weight, float* out) const
 	{
 		const float right = (float)(dim_x - 2), bottom = (float)(dim_y - 2), back = (float)(dim_z - 2);
 		const size_t line = dim_x, slice = line * dim_y;
-		const float* const start = coefficient[0][0];
-		for (int i = 0; i < n; i++)
+		for (; n > 0; n -= PIECE, along += PIECE, out += PIECE)
 		{
-			if (weight != nullptr && weight[i] == 0.f)
+			const int m = n < PIECE ? n : PIECE;
+			float x[PIECE], y[PIECE], z[PIECE];
+			int inside = 0;
+#pragma omp simd reduction(+:inside)
+			for (int i = 0; i < m; i++)
 			{
-				out[i] = 0.f;
-				continue;
+				x[i] = row.x[0] + along[i] * row.x[1];
+				y[i] = row.y[0] + along[i] * row.y[1];
+				z[i] = row.z[0] + along[i] * row.z[1];
+				inside += (x[i] >= 1.f) & (y[i] >= 1.f) & (z[i] >= 1.f) & (x[i] < right) & (y[i] < bottom) & (z[i] < back);
 			}
-			const float x = row.x[0] + along[i] * row.x[1];
-			const float y = row.y[0] + along[i] * row.y[1];
-			const float z = row.z[0] + along[i] * row.z[1];
-			if (!(x >= 1.f && y >= 1.f && z >= 1.f && x < right && y < bottom && z < back))
+			if (inside < m)
 			{
-				return false;
-			}
-			const int column = (int)x, above = (int)y, before = (int)z;
-			const float tx = x - column, ty = y - above, tz = z - before;
-			const float wx[4] = { basis0(tx), basis1(tx), basis2(tx), basis3(tx) };
-			const float wy[4] = { basis0(ty), basis1(ty), basis2(ty), basis3(ty) };
-			const float wz[4] = { basis0(tz), basis1(tz), basis2(tz), basis3(tz) };
-			const float* s = start + (before - 1) * slice + (above - 1) * line + column - 1;
-			float sum[4] = { 0.f, 0.f, 0.f, 0.f };
-			for (int l = 0; l < 4; l++, s += slice)
-			{
-				for (int k = 0; k < 4; k++)
+				for (int i = 0; i < m; i++)
 				{
-					sum[k] += wz[l] * (wy[0] * s[k] + wy[1] * s[k + line] + wy[2] * s[k + 2 * line] + wy[3] * s[k + 3 * line]);
+					if (x[i] >= 1.f && y[i] >= 1.f && z[i] >= 1.f && x[i] < right && y[i] < bottom && z[i] < back) continue;
+					if (weight == nullptr || weight[i] != 0.f) return false;
+					x[i] = y[i] = z[i] = 1.f;
 				}
 			}
-			out[i] = wx[0] * sum[0] + wx[1] * sum[1] + wx[2] * sum[2] + wx[3] * sum[3];
+
+			int column[PIECE], above[PIECE], before[PIECE];
+			float wx[4][PIECE], wy[4][PIECE], wz[4][PIECE];
+#pragma omp simd
+			for (int i = 0; i < m; i++)
+			{
+				column[i] = (int)x[i];
+				above[i] = (int)y[i];
+				before[i] = (int)z[i];
+				const float tx = x[i] - column[i], ty = y[i] - above[i], tz = z[i] - before[i];
+				wx[0][i] = basis0(tx); wx[1][i] = basis1(tx); wx[2][i] = basis2(tx); wx[3][i] = basis3(tx);
+				wy[0][i] = basis0(ty); wy[1][i] = basis1(ty); wy[2][i] = basis2(ty); wy[3][i] = basis3(ty);
+				wz[0][i] = basis0(tz); wz[1][i] = basis1(tz); wz[2][i] = basis2(tz); wz[3][i] = basis3(tz);
+			}
+
+			for (int from = 0, to; from < m; from = to)
+			{
+				for (to = from + 1; to < m && column[to] == column[to - 1] + 1 && above[to] == above[from] && before[to] == before[from]; to++);
+				const int length = to - from;
+				const float* const s = coefficient[0][0] + (before[from] - 1) * slice + (above[from] - 1) * line + column[from] - 1;
+				if (length < SHORT)
+				{
+					for (int i = from; i < to; i++)
+					{
+						const float* p = s + i - from;
+						const float w0 = wy[0][i], w1 = wy[1][i], w2 = wy[2][i], w3 = wy[3][i];
+						float each[4] = { 0.f, 0.f, 0.f, 0.f };
+						for (int l = 0; l < 4; l++, p += slice)
+						{
+							const float deep = wz[l][i];
+							for (int k = 0; k < 4; k++)
+							{
+								each[k] += deep * (w0 * p[k] + w1 * p[k + line] + w2 * p[k + 2 * line] + w3 * p[k + 3 * line]);
+							}
+						}
+						out[i] = wx[0][i] * each[0] + wx[1][i] * each[1] + wx[2][i] * each[2] + wx[3][i] * each[3];
+					}
+					continue;
+				}
+				const float *x0 = wx[0] + from, *x1 = wx[1] + from, *x2 = wx[2] + from, *x3 = wx[3] + from;
+				float sum[PIECE] = { 0.f };
+				const float *y0 = wy[0] + from, *y1 = wy[1] + from, *y2 = wy[2] + from, *y3 = wy[3] + from;
+				for (int l = 0; l < 4; l++)
+				{
+					const float* const deep = wz[l] + from;
+					const float *p = s + l * slice, *q = p + line, *r = q + line, *t = r + line;
+#pragma omp simd
+					for (int i = 0; i < length; i++)
+					{
+						sum[i] += deep[i] * (y0[i] * (x0[i] * p[i] + x1[i] * p[i + 1] + x2[i] * p[i + 2] + x3[i] * p[i + 3])
+							+ y1[i] * (x0[i] * q[i] + x1[i] * q[i + 1] + x2[i] * q[i + 2] + x3[i] * q[i + 3])
+							+ y2[i] * (x0[i] * r[i] + x1[i] * r[i + 1] + x2[i] * r[i + 2] + x3[i] * r[i + 3])
+							+ y3[i] * (x0[i] * t[i] + x1[i] * t[i + 1] + x2[i] * t[i + 2] + x3[i] * t[i + 3]));
+					}
+				}
+				for (int i = 0; i < length; i++) out[from + i] = sum[i];
+			}
+			if (weight != nullptr)
+			{
+				for (int i = 0; i < m; i++) if (weight[i] == 0.f) out[i] = 0.f;
+				weight += PIECE;
+			}
 		}
 		return true;
 	}

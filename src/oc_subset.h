@@ -26,6 +26,7 @@
 #include <memory>
 #include <set>
 #include <utility>
+#include <vector>
 
 #include "oc_image.h"
 #include "oc_interpolation.h"
@@ -100,45 +101,39 @@ namespace opencorr
 	//center that is not a number.
 	bool subsetFits(const Point2D& center, int radius_x, int radius_y, int width, int height);
 
-	//Fills `subset` from `image` where the deformation puts each of its pixels. The one place
-	//where a sample off the image is recognized, so that no solver blends the interpolator's
-	//OUT_OF_BOUNDS in as if it were a gray value; that was done in seven places and was wrong
-	//in several of them, up to 0.31 px with nothing to show it.
-	//
-	//Returns false, with the subset partly filled, if a pixel that counts falls off the image.
-	//`mask` is the reference subset whose weight says which pixels count, nullptr for all; a
-	//pixel that does not count may fall anywhere and is left at zero.
-	//
-	//⚑ Compared for EQUALITY with the sentinel, never "is it negative": a bicubic B-spline
-	//undershoots beside a sharp edge, which is what a speckle dot is. Measured on a synthetic
-	//speckle image, 48 of 18281 good samples were negative, down to -8.02, and that test
-	//refused 157 of 209 good points.
-	template <class Deformation>
-	bool sampleWarped(Subset2D& subset, Interpolation2D& image, Deformation& deformation, const Subset2D* mask = nullptr)
+	//Fills `samples`, rows by y, from `image` where the deformation puts each pixel of the
+	//subset around `center`. Returns false, with the subset partly filled, if a pixel that
+	//counts falls off the image: a sample there is no gray value, and blended in as one was up
+	//to 0.31 px wrong with nothing to show it. `weight` says which pixels count, nullptr for
+	//all; one that does not may fall anywhere and is left at zero.
+	template <class Image, class Deformation>
+	bool sampleWarped(Eigen::MatrixXf& samples, const Point2D& center, const Image& image, const Deformation& deformation, const Eigen::MatrixXf* weight)
 	{
-		Point2D local_coor, warped_coor, global_coor;
-		for (int r = 0; r < subset.height; r++)
+		const int rows = (int)samples.rows(), columns = (int)samples.cols();
+		static thread_local std::vector<float> work;
+		work.resize((size_t)3 * columns);
+		float *along = work.data(), *out = along + columns, *counts = out + columns;
+		for (int c = 0; c < columns; c++) along[c] = (float)(c - columns / 2);
+		for (int r = 0; r < rows; r++)
 		{
-			for (int c = 0; c < subset.width; c++)
+			if (weight != nullptr)
 			{
-				if (mask != nullptr && mask->weight(r, c) == 0.f)
-				{
-					subset.eg_mat(r, c) = 0.f;
-					continue;
-				}
-				local_coor.x = c - subset.radius_x;
-				local_coor.y = r - subset.radius_y;
-				warped_coor = deformation.warp(local_coor);
-				global_coor = subset.center + warped_coor;
-				const float sample = image.compute(global_coor);
-				if (sample == Interpolation2D::OUT_OF_BOUNDS)
-				{
-					return false;
-				}
-				subset.eg_mat(r, c) = sample;
+				for (int c = 0; c < columns; c++) counts[c] = (*weight)(r, c);
 			}
+			if (!image.sampleRow(deformation.row(center, (float)(r - rows / 2)), along, columns, weight ? counts : nullptr, out))
+			{
+				return false;
+			}
+			for (int c = 0; c < columns; c++) samples(r, c) = out[c];
 		}
 		return true;
+	}
+
+	//The same into a target subset; `mask` is the reference subset whose weight counts.
+	template <class Image, class Deformation>
+	bool sampleWarped(Subset2D& subset, const Image& image, const Deformation& deformation, const Subset2D* mask = nullptr)
+	{
+		return sampleWarped(subset.eg_mat, subset.center, image, deformation, mask ? &mask->weight : nullptr);
 	}
 
 	class Subset3D

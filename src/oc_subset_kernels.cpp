@@ -18,7 +18,7 @@
 
 namespace opencorr
 {
-	void rowMoments(const float* p, const float* q, const float* x, int n, int degree, float sum[])
+	OPENCORR_WIDE void rowMoments(const float* p, const float* q, const float* x, int n, int degree, float sum[])
 	{
 		float s0 = 0.f, s1 = 0.f, s2 = 0.f, s3 = 0.f, s4 = 0.f;
 		if (degree == 1)
@@ -59,7 +59,7 @@ namespace opencorr
 		for (int k = 0; k <= degree; k++) sum[k] = all[k];
 	}
 
-	float zeroMeanNorm(float* samples, const float* weight, int size, int valid)
+	OPENCORR_WIDE float zeroMeanNorm(float* samples, const float* weight, int size, int valid)
 	{
 		float mean = 0.f, squares = 0.f;
 		if (weight == nullptr)
@@ -89,7 +89,7 @@ namespace opencorr
 		return std::sqrt(squares);
 	}
 
-	float subtractScaled(float* samples, float scale, const float* other, int size)
+	OPENCORR_WIDE float subtractScaled(float* samples, float scale, const float* other, int size)
 	{
 		float squares = 0.f;
 #pragma omp simd reduction(+:squares)
