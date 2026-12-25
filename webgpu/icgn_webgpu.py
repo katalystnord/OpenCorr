@@ -11,15 +11,9 @@ it is named, and is not even opened otherwise.
 
 import argparse
 import json
-import os
 import pathlib
 import sys
 import time
-
-LAVAPIPE = '/usr/share/vulkan/icd.d/lvp_icd.json'
-# Some systems reset the card when one piece of work runs for about 2 s, and
-# the desktop stands still meanwhile.
-TARGET_DISPATCH_S = 0.1
 
 FIELDS = ['x', 'y', 'u', 'ux', 'uy', 'v', 'vx', 'vy', 'zncc', 'iteration',
           'convergence', 'sigma', 'beta', 'pad0', 'pad1', 'pad2']
@@ -30,11 +24,9 @@ parser.add_argument('--device', default='software')
 parser.add_argument('--repeat', type=int, default=3)
 args = parser.parse_args()
 
-if args.device == 'software':
-    if sys.platform == 'linux':
-        # Before wgpu is loaded: this keeps the card's own driver out of it.
-        os.environ['VK_DRIVER_FILES'] = LAVAPIPE
-        os.environ['LIBGL_ALWAYS_SOFTWARE'] = '1'
+import device as gpu  # noqa: E402  before numpy and wgpu: it keeps the card out of it
+
+gpu.keep_card_shut(args.device)
 
 import numpy as np  # noqa: E402
 import wgpu  # noqa: E402
@@ -46,26 +38,7 @@ count = run['points']
 size = 2 * run['radius'] + 1
 
 
-def pick():
-    adapters = [a for a in wgpu.gpu.enumerate_adapters_sync()
-                if a.info['backend_type'] != 'OpenGL']
-    for a in adapters:
-        if (a.info['adapter_type'] == 'CPU' if args.device == 'software'
-                else args.device.lower() in a.info['device'].lower()):
-            return a
-    sys.exit(f"no device matches {args.device!r}; found: "
-             + (', '.join(a.info['device'] for a in adapters) or 'none'))
-
-
-adapter = pick()
-need = max(a.nbytes for a in arrays.values())
-have = min(adapter.limits['max-storage-buffer-binding-size'],
-           adapter.limits['max-buffer-size'])
-if need > have:
-    sys.exit(f'needs a buffer of {need >> 20} MiB; this device allows {have >> 20}')
-device = adapter.request_device_sync(required_limits={
-    'max-storage-buffer-binding-size': adapter.limits['max-storage-buffer-binding-size'],
-    'max-buffer-size': adapter.limits['max-buffer-size']})
+adapter, device = gpu.open_device(args.device, max(a.nbytes for a in arrays.values()))
 shader = device.create_shader_module(
     code=(pathlib.Path(__file__).parent / 'icgn2d1.wgsl').read_text())
 pipeline = device.create_compute_pipeline(
@@ -89,28 +62,10 @@ def solve(reliability):
         for i, b in enumerate((params, reference, target, points))])
     wait()
     t1 = time.perf_counter()
-    first, batch, longest = 0, 1024, 0.0
-    while first < count:
-        n = min(batch, count - first)
-        start = time.perf_counter()
-        device.queue.write_buffer(params, 0, np.array(
-            [(run['width'], run['height'], run['radius'], run['radius'],
-              first, n, run['iterations'], reliability,
-              run['criterion'], run['noise'], run['perturbation'], 0)], PARAMS))
-        encoder = device.create_command_encoder()
-        work = encoder.begin_compute_pass()
-        work.set_pipeline(pipeline)
-        work.set_bind_group(0, group)
-        work.dispatch_workgroups((n + 63) // 64)
-        work.end()
-        device.queue.submit([encoder.finish()])
-        wait()
-        took = time.perf_counter() - start
-        longest = max(longest, took)
-        first += n
-        # Grown by at most four at a time from a small start, so that no device
-        # is handed more than it has shown it can do in time.
-        batch = int(np.clip(batch * min(4.0, TARGET_DISPATCH_S / took), 64, 65535 * 64))
+    longest = gpu.in_pieces(device, pipeline, group, params, count, 64, 1024, lambda first, n: np.array(
+        [(run['width'], run['height'], run['radius'], run['radius'],
+          first, n, run['iterations'], reliability,
+          run['criterion'], run['noise'], run['perturbation'], 0)], PARAMS))
     t2 = time.perf_counter()
     out = np.frombuffer(device.queue.read_buffer(points), np.float32).reshape(-1, 16)
     t3 = time.perf_counter()

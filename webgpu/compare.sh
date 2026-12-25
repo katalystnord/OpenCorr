@@ -1,5 +1,6 @@
 #!/bin/sh
-# The CPU engine against the shader, on real images: small, then 5 megapixels.
+# The CPU engine against the shaders: photographs, small and of 5 megapixels, then volumes,
+# one made and one real.
 #
 #   webgpu/compare.sh            on the software driver: the card is not opened
 #   webgpu/compare.sh radeon     on the device whose name holds "radeon"
@@ -11,9 +12,9 @@ device=${1:-software}
 out=build/webgpu
 threads=$(nproc)
 
-if [ ! -x $out/icgn_reference ]; then
+if [ ! -x $out/icgn3d_reference ]; then
     cmake -S . -B $out -DOPENCORR_BUILD_WEBGPU_REFERENCE=ON ${CMAKE_ARGS:-} >/dev/null
-    cmake --build $out --target icgn_reference -j "$((threads / 2))"
+    cmake --build $out --target icgn_reference icgn3d_reference -j "$((threads / 2))"
 fi
 if [ ! -x build/webgpu-venv/bin/python ]; then
     python3 -m venv build/webgpu-venv
@@ -31,5 +32,16 @@ for set in small large; do
     echo ""
     echo "=== $set ==="
     build/webgpu-venv/bin/python webgpu/icgn_webgpu.py $out/$set --device "$device" || status=1
+done
+
+mkdir -p $out/made $out/foam
+# the software driver takes 40 ms a point here
+if [ "$device" = software ]; then step=22; else step=5; fi
+$out/icgn3d_reference made - $out/made 10 7 "$threads"
+$out/icgn3d_reference examples/dvc/al_foam4_0.bin examples/dvc/al_foam4_1.bin $out/foam 16 $step "$threads"
+for set in made foam; do
+    echo ""
+    echo "=== $set ==="
+    build/webgpu-venv/bin/python webgpu/icgn3d_webgpu.py $out/$set --device "$device" || status=1
 done
 exit $status

@@ -1,4 +1,4 @@
-# WebGPU prototype of ICGN2D1
+# WebGPU prototype of ICGN2D1 and ICGN3D1
 
 A prototype, not part of the library. It answers the question in
 `docs/plans/webgpu-icgn-spike.md`: can one shader give the CPU solver's answers,
@@ -7,6 +7,9 @@ and give them faster, on any GPU? Nothing in `src/` depends on it.
 - `icgn2d1.wgsl`: the solver, and the two reliability figures of `Uncertainty2D`.
 - `icgn_reference.cpp`: runs the CPU engine and saves its answers and times.
 - `icgn_webgpu.py`: runs the shader on the same points and compares.
+- `icgn3d1.wgsl`, `icgn3d_reference.cpp`, `icgn3d_webgpu.py`: the same for volumes
+  (*Volumes* below).
+- `device.py`: opening a device and handing it work in pieces.
 - `compare.sh`: all of it. `webgpu/compare.sh` uses Mesa's software driver and
   never opens the graphics card; `webgpu/compare.sh radeon` uses the device whose
   name holds that.
@@ -61,3 +64,36 @@ Movement agrees within 2e-4 px at every point both solve. Status differs at 0 of
 9845 points and at 4 of 210749: all four stopped at the limit of 10 iterations, at
 a correlation of 0.787, solved on one side and not converged on the other. The
 longest single piece of work held the card for 38 ms.
+
+## Volumes (2026-12-26, software driver only)
+
+`icgn3d1.wgsl` is ICGN3D1: twelve parameters, points between voxels, the same
+refusals. It needs two buffers, the reference volume and the target's coefficients,
+each the size of a volume. The slopes of the reference are worked out where they are
+used; stored, they would be three volumes more.
+
+Against the CPU engine: the same status at every point and the same number of steps.
+
+| | points | solved | movement apart, at most | correlation apart, at most |
+|---|---|---|---|---|
+| made: pressed together, an even block, cubes at the faces, points between voxels | 1358 | 528 | 5.5e-5 voxels | 3.6e-7 |
+| the published aluminum foam, cubes of 33 voxels | 800 | 85 | 2.2e-5 voxels | 8.9e-7 |
+
+Few points of the foam solve because the grid runs out to the edge of a narrow volume
+and the starting guess is a plain one.
+
+Broken on purpose, and noticed: the sample point moved by 0.002 voxels, the slopes off by
+0.25 per cent, their outer term left out, their rule at the near and at the far face off by a
+voxel, the norm off by 1 part in 10,000, the stopping rule off by 5 per cent, the answer
+not carried from the voxel to the point, the check that a sample is in the volume left
+out. Not noticed: either check on the Hessian removed, because the factorization
+already refuses the even block.
+
+wgpu 0.33 does not start a variable inside a loop at zero each time round, as the
+language says it should: it kept the last value, and every answer was wrong. Give every
+one its value.
+
+**Not known: how fast it is on a card.** On the software driver it is slower than the CPU
+engine by a factor of thirty to ninety, which says nothing about a card. `webgpu/compare.sh
+radeon` measures it. Points are handed over in a random order, so that a stretch of
+refused points cannot make the next piece too long for a card that also draws a desktop.

@@ -110,10 +110,12 @@ target_link_libraries(opencorr PUBLIC
 )
 
 # The CPU side of the WebGPU prototype's comparison; see webgpu/README.md.
-option(OPENCORR_BUILD_WEBGPU_REFERENCE "Build webgpu/icgn_reference" OFF)
+option(OPENCORR_BUILD_WEBGPU_REFERENCE "Build webgpu/icgn_reference and icgn3d_reference" OFF)
 if(OPENCORR_BUILD_WEBGPU_REFERENCE)
     add_executable(icgn_reference webgpu/icgn_reference.cpp)
     target_link_libraries(icgn_reference PRIVATE opencorr)
+    add_executable(icgn3d_reference webgpu/icgn3d_reference.cpp)
+    target_link_libraries(icgn3d_reference PRIVATE opencorr)
 endif()
 
 option(OPENCORR_BUILD_SMOKE_TEST "Build local build-verification smoke tests (*_smoke_test.cpp)" OFF)

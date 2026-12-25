@@ -89,6 +89,7 @@ namespace opencorr
 		void setImage(Image3D& image); //set image to process
 
 		void prepare();
+		const float* coefficients() const { return coefficient[0][0]; } //x fastest, once prepared
 		float compute(Point3D& location);
 		bool sampleRow(const WarpedRow& row, const float* along, int n, const float* weight, float* out) const; //as in 2D
 	};

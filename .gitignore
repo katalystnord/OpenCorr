@@ -14,3 +14,4 @@ build-asan/
 # deliberately: a finding's value is the FIX and the case that pins it, and a
 # directory of binary blobs invites committing the symptom instead.
 tools/fuzz/findings/
+__pycache__/
