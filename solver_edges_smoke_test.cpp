@@ -33,8 +33,11 @@
     tests of that path all had an offset of zero.
 11. A solver switched back from a subset for each point to one for all went on in
     buffers of the last point's size, and crashed.
+12. Cubes that touch the faces of their volume. The volume solver works out the
+    slopes of each cube itself, and a slope needs two voxels on either side.
 */
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -474,6 +477,66 @@ int main()
 		ICGN2D2 b(16, 16, 0.001f, 30, 4);
 		ICLM2D1 c(16, 16, 0.001f, 30, 4);
 		check(switched(a) && switched(b) && switched(c), "11. one size for all again, after a size for each point");
+	}
+
+	{ //12
+		const int X = 44, Y = 40, Z = 36, r = 8;
+		std::mt19937 random(5);
+		std::uniform_real_distribution<double> any(0., 1.);
+		std::vector<std::array<double, 4>> blobs;
+		for (int i = 0; i < 900; i++)
+		{
+			blobs.push_back({ any(random) * (X + 12) - 6, any(random) * (Y + 12) - 6, any(random) * (Z + 12) - 6, 40 + 60 * any(random) });
+		}
+		const auto fill = [&](Image3D& volume, double dx, double dy, double dz)
+		{
+			for (int z = 0; z < Z; z++)
+				for (int y = 0; y < Y; y++)
+					for (int x = 0; x < X; x++)
+					{
+						double sum = 0;
+						for (const auto& b : blobs)
+						{
+							const double a = x - dx - b[0], c = y - dy - b[1], d = z - dz - b[2], q = a * a + c * c + d * d;
+							if (q < 60) sum += b[3] * std::exp(-q / 6.);
+						}
+						volume.vol_mat[z][y][x] = (float)sum;
+					}
+		};
+		int solved = 0, tried = 0;
+		double off = 0;
+		//moved inward from three faces, then from the three opposite
+		for (int way = -1; way < 2; way += 2)
+		{
+			const double u = way * 2.2, v = way * 2.1, w = way * 2.3;
+			Image3D before(X, Y, Z), after(X, Y, Z);
+			fill(before, 0, 0, 0);
+			fill(after, u, v, w);
+			std::vector<POI3D> q;
+			for (int i = 0; i < 8; i++)
+			{
+				const int in = 6;
+				POI3D p(way > 0 ? r + (i & 1) * in : X - 1 - r - (i & 1) * in, way > 0 ? r + (i >> 1 & 1) * in : Y - 1 - r - (i >> 1 & 1) * in,
+					way > 0 ? r + (i >> 2) * in : Z - 1 - r - (i >> 2) * in);
+				p.deformation.u = way * 2.f;
+				p.deformation.v = way * 2.f;
+				p.deformation.w = way * 2.f;
+				q.push_back(p);
+			}
+			ICGN3D1 solver(r, r, r, 0.001f, 30, 4);
+			solver.setImages(before, after);
+			solver.prepare();
+			solver.compute(q);
+			for (const POI3D& p : q)
+			{
+				tried++;
+				if (p.result.zncc < 0.99) continue;
+				solved++;
+				off = std::max({ off, std::fabs(p.deformation.u - u), std::fabs(p.deformation.v - v), std::fabs(p.deformation.w - w) });
+			}
+		}
+		check(solved == tried && off < 0.02, "12. " + std::to_string(solved) + " of " + std::to_string(tried)
+			+ " cubes against the faces of a volume, at worst " + std::to_string(off) + " voxels off");
 	}
 
 	printf("%d failure(s)\n", failures);

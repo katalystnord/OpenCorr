@@ -86,10 +86,8 @@ namespace opencorr
 
 	void ICGN3D1::prepareRef()
 	{
-		ref_gradient = std::make_unique<Gradient3D4>(*ref_img);
-		ref_gradient->getGradientX();
-		ref_gradient->getGradientY();
-		ref_gradient->getGradientZ();
+		//nothing: compute() works out the slopes of each cube, at no cost that could be
+		//measured. Kept for the whole volume they took three times the memory of the volume.
 	}
 
 	void ICGN3D1::prepareTar()
@@ -102,6 +100,33 @@ namespace opencorr
 	{
 		prepareRef();
 		prepareTar();
+	}
+
+	//The slopes of the reference along a row of n voxels, as Gradient3D4 gives them: 0 along a
+	//direction whose two neighbors on either side are not all in the volume.
+	static void slopes(const Image3D& image, int x, int y, int z, int n, float* along_x, float* along_y, float* along_z)
+	{
+		const float near = 8.f / 12.f, far = 1.f / 12.f;
+		const float* const row = image.vol_mat[z][y];
+		for (int i = 0; i < n; i++)
+		{
+			const int at = x + i;
+			along_x[i] = at < 2 || at >= image.dim_x - 2 ? 0.f
+				: near * (row[at + 1] - row[at - 1]) - far * (row[at + 2] - row[at - 2]);
+		}
+		auto across = [&](bool inside, float*** volume, int dy, int dz, float* out)
+		{
+			if (!inside)
+			{
+				std::fill_n(out, n, 0.f);
+				return;
+			}
+			const float *b2 = volume[z - 2 * dz][y - 2 * dy] + x, *b1 = volume[z - dz][y - dy] + x;
+			const float *a1 = volume[z + dz][y + dy] + x, *a2 = volume[z + 2 * dz][y + 2 * dy] + x;
+			for (int i = 0; i < n; i++) out[i] = near * (a1[i] - b1[i]) - far * (a2[i] - b2[i]);
+		};
+		across(y >= 2 && y < image.dim_y - 2, image.vol_mat, 1, 0, along_y);
+		across(z >= 2 && z < image.dim_z - 2, image.vol_mat, 0, 1, along_z);
 	}
 
 	void ICGN3D1::compute(POI3D* poi)
@@ -136,9 +161,7 @@ namespace opencorr
 			const int y = top + row % (2 * grid.radius_y + 1), z = front + row / (2 * grid.radius_y + 1);
 			const size_t start = (size_t)row * columns;
 			std::copy_n(&ref_img->vol_mat[z][y][left], columns, &work.ref[start]);
-			std::copy_n(&ref_gradient->gradient_x[z][y][left], columns, &work.gradient[0][start]);
-			std::copy_n(&ref_gradient->gradient_y[z][y][left], columns, &work.gradient[1][start]);
-			std::copy_n(&ref_gradient->gradient_z[z][y][left], columns, &work.gradient[2][start]);
+			slopes(*ref_img, left, y, z, columns, &work.gradient[0][start], &work.gradient[1][start], &work.gradient[2][start]);
 		}
 		const float ref_norm = zeroMeanNorm(work.ref.data(), nullptr, grid.size(), grid.size());
 

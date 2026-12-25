@@ -19,19 +19,6 @@
 
 namespace opencorr
 {
-	//auxiliary functions
-	//return the lower value of the two inputs
-	static int getLow(int x, int y)
-	{
-		return x < y ? x : y;
-	}
-
-	//retrun the higher value of the two inputs
-	static int getHigh(int x, int y)
-	{
-		return x > y ? x : y;
-	}
-
 	//Four cubic B-spline basis functions when input falls in different range
 	static float basis0(float coor_decimal)
 	{
@@ -230,6 +217,28 @@ namespace opencorr
 		}
 	}
 
+	//Filters along the lines, each of `n` values and `stride` after the one before: line i of
+	//`out` from the seven lines on either side of line i of `in`, the outermost repeated.
+	OPENCORR_WIDE static void prefilterLines(const float* in, size_t stride, int lines, int n, const float* factor, float* out)
+	{
+		for (int i = 0; i < lines; i++, out += n)
+		{
+			const float* const middle = in + i * stride;
+#pragma omp simd
+			for (int k = 0; k < n; k++) out[k] = factor[0] * middle[k];
+			for (int reach = 1; reach < 8; reach++)
+			{
+				const float* const before = in + std::max(i - reach, 0) * stride;
+				const float* const after = in + std::min(i + reach, lines - 1) * stride;
+				const float f = factor[reach];
+#pragma omp simd
+				for (int k = 0; k < n; k++) out[k] += f * (before[k] + after[k]);
+			}
+		}
+	}
+
+	//Filtered in place, a plane at a time: a second volume to filter into would be the most
+	//this needs at any moment, and a volume may take most of the memory there is.
 	void TricubicBspline::prepare()
 	{
 		if (coefficient != nullptr)
@@ -237,136 +246,43 @@ namespace opencorr
 			delete3D(coefficient);
 		}
 		coefficient = new3D(dim_z, dim_y, dim_x);
-		float*** conv_buffer = new3D(dim_z, dim_y, dim_x);
+		const size_t slice = (size_t)dim_x * dim_y;
+		const float* const factor = BSPLINE_PREFILTER;
 
-		//convolution along x-axis
-#pragma omp parallel for
-		for (int i = 0; i < dim_z; i++)
+#pragma omp parallel
 		{
-			for (int j = 0; j < dim_y; j++)
+			std::vector<float> line(dim_x + 14), plane(slice);
+			//along x and y
+#pragma omp for
+			for (int z = 0; z < dim_z; z++)
 			{
-				for (int k = 7; k < dim_x - 7; k++)
+				for (int y = 0; y < dim_y; y++)
 				{
-					coefficient[i][j][k] = BSPLINE_PREFILTER[0] * interp_img->vol_mat[i][j][k]
-						+ BSPLINE_PREFILTER[1] * (interp_img->vol_mat[i][j][k - 1] + interp_img->vol_mat[i][j][k + 1])
-						+ BSPLINE_PREFILTER[2] * (interp_img->vol_mat[i][j][k - 2] + interp_img->vol_mat[i][j][k + 2])
-						+ BSPLINE_PREFILTER[3] * (interp_img->vol_mat[i][j][k - 3] + interp_img->vol_mat[i][j][k + 3])
-						+ BSPLINE_PREFILTER[4] * (interp_img->vol_mat[i][j][k - 4] + interp_img->vol_mat[i][j][k + 4])
-						+ BSPLINE_PREFILTER[5] * (interp_img->vol_mat[i][j][k - 5] + interp_img->vol_mat[i][j][k + 5])
-						+ BSPLINE_PREFILTER[6] * (interp_img->vol_mat[i][j][k - 6] + interp_img->vol_mat[i][j][k + 6])
-						+ BSPLINE_PREFILTER[7] * (interp_img->vol_mat[i][j][k - 7] + interp_img->vol_mat[i][j][k + 7]);
+					const float* const from = interp_img->vol_mat[z][y];
+					std::copy_n(from, dim_x, &line[7]);
+					std::fill_n(&line[0], 7, from[0]);
+					std::fill_n(&line[dim_x + 7], 7, from[dim_x - 1]);
+					const float* const p = &line[7];
+					float* const out = &plane[(size_t)y * dim_x];
+					for (int x = 0; x < dim_x; x++)
+					{
+						out[x] = factor[0] * p[x] + factor[1] * (p[x - 1] + p[x + 1]) + factor[2] * (p[x - 2] + p[x + 2])
+							+ factor[3] * (p[x - 3] + p[x + 3]) + factor[4] * (p[x - 4] + p[x + 4]) + factor[5] * (p[x - 5] + p[x + 5])
+							+ factor[6] * (p[x - 6] + p[x + 6]) + factor[7] * (p[x - 7] + p[x + 7]);
+					}
 				}
-				for (int k = 0; k < 7; k++)
-				{
-					coefficient[i][j][k] = BSPLINE_PREFILTER[0] * interp_img->vol_mat[i][j][k]
-						+ BSPLINE_PREFILTER[1] * (interp_img->vol_mat[i][j][getHigh(k - 1, 0)] + interp_img->vol_mat[i][j][k + 1])
-						+ BSPLINE_PREFILTER[2] * (interp_img->vol_mat[i][j][getHigh(k - 2, 0)] + interp_img->vol_mat[i][j][k + 2])
-						+ BSPLINE_PREFILTER[3] * (interp_img->vol_mat[i][j][getHigh(k - 3, 0)] + interp_img->vol_mat[i][j][k + 3])
-						+ BSPLINE_PREFILTER[4] * (interp_img->vol_mat[i][j][getHigh(k - 4, 0)] + interp_img->vol_mat[i][j][k + 4])
-						+ BSPLINE_PREFILTER[5] * (interp_img->vol_mat[i][j][getHigh(k - 5, 0)] + interp_img->vol_mat[i][j][k + 5])
-						+ BSPLINE_PREFILTER[6] * (interp_img->vol_mat[i][j][getHigh(k - 6, 0)] + interp_img->vol_mat[i][j][k + 6])
-						+ BSPLINE_PREFILTER[7] * (interp_img->vol_mat[i][j][getHigh(k - 7, 0)] + interp_img->vol_mat[i][j][k + 7]);
-				}
-				for (int k = dim_x - 7; k < dim_x; k++)
-				{
-					coefficient[i][j][k] = BSPLINE_PREFILTER[0] * interp_img->vol_mat[i][j][k]
-						+ BSPLINE_PREFILTER[1] * (interp_img->vol_mat[i][j][k - 1] + interp_img->vol_mat[i][j][getLow(k + 1, dim_x - 1)])
-						+ BSPLINE_PREFILTER[2] * (interp_img->vol_mat[i][j][k - 2] + interp_img->vol_mat[i][j][getLow(k + 2, dim_x - 1)])
-						+ BSPLINE_PREFILTER[3] * (interp_img->vol_mat[i][j][k - 3] + interp_img->vol_mat[i][j][getLow(k + 3, dim_x - 1)])
-						+ BSPLINE_PREFILTER[4] * (interp_img->vol_mat[i][j][k - 4] + interp_img->vol_mat[i][j][getLow(k + 4, dim_x - 1)])
-						+ BSPLINE_PREFILTER[5] * (interp_img->vol_mat[i][j][k - 5] + interp_img->vol_mat[i][j][getLow(k + 5, dim_x - 1)])
-						+ BSPLINE_PREFILTER[6] * (interp_img->vol_mat[i][j][k - 6] + interp_img->vol_mat[i][j][getLow(k + 6, dim_x - 1)])
-						+ BSPLINE_PREFILTER[7] * (interp_img->vol_mat[i][j][k - 7] + interp_img->vol_mat[i][j][getLow(k + 7, dim_x - 1)]);
-				}
+				prefilterLines(plane.data(), dim_x, dim_y, dim_x, factor, coefficient[z][0]);
+			}
+
+			//along z
+			plane.resize((size_t)dim_x * dim_z);
+#pragma omp for
+			for (int y = 0; y < dim_y; y++)
+			{
+				prefilterLines(coefficient[0][y], slice, dim_z, dim_x, factor, plane.data());
+				for (int z = 0; z < dim_z; z++) std::copy_n(&plane[(size_t)z * dim_x], dim_x, coefficient[z][y]);
 			}
 		}
-
-		//convolution along y-axis
-#pragma omp parallel for
-		for (int k = 0; k < dim_x; k++)
-		{
-			for (int i = 0; i < dim_z; i++)
-			{
-				for (int j = 7; j < dim_y - 7; j++)
-				{
-					conv_buffer[i][j][k] = BSPLINE_PREFILTER[0] * coefficient[i][j][k]
-						+ BSPLINE_PREFILTER[1] * (coefficient[i][j - 1][k] + coefficient[i][j + 1][k])
-						+ BSPLINE_PREFILTER[2] * (coefficient[i][j - 2][k] + coefficient[i][j + 2][k])
-						+ BSPLINE_PREFILTER[3] * (coefficient[i][j - 3][k] + coefficient[i][j + 3][k])
-						+ BSPLINE_PREFILTER[4] * (coefficient[i][j - 4][k] + coefficient[i][j + 4][k])
-						+ BSPLINE_PREFILTER[5] * (coefficient[i][j - 5][k] + coefficient[i][j + 5][k])
-						+ BSPLINE_PREFILTER[6] * (coefficient[i][j - 6][k] + coefficient[i][j + 6][k])
-						+ BSPLINE_PREFILTER[7] * (coefficient[i][j - 7][k] + coefficient[i][j + 7][k]);
-				}
-				for (int j = 0; j < 7; j++)
-				{
-					conv_buffer[i][j][k] = BSPLINE_PREFILTER[0] * coefficient[i][j][k]
-						+ BSPLINE_PREFILTER[1] * (coefficient[i][getHigh(j - 1, 0)][k] + coefficient[i][j + 1][k])
-						+ BSPLINE_PREFILTER[2] * (coefficient[i][getHigh(j - 2, 0)][k] + coefficient[i][j + 2][k])
-						+ BSPLINE_PREFILTER[3] * (coefficient[i][getHigh(j - 3, 0)][k] + coefficient[i][j + 3][k])
-						+ BSPLINE_PREFILTER[4] * (coefficient[i][getHigh(j - 4, 0)][k] + coefficient[i][j + 4][k])
-						+ BSPLINE_PREFILTER[5] * (coefficient[i][getHigh(j - 5, 0)][k] + coefficient[i][j + 5][k])
-						+ BSPLINE_PREFILTER[6] * (coefficient[i][getHigh(j - 6, 0)][k] + coefficient[i][j + 6][k])
-						+ BSPLINE_PREFILTER[7] * (coefficient[i][getHigh(j - 7, 0)][k] + coefficient[i][j + 7][k]);
-				}
-				for (int j = dim_y - 7; j < dim_y; j++)
-				{
-					conv_buffer[i][j][k] = BSPLINE_PREFILTER[0] * coefficient[i][j][k]
-						+ BSPLINE_PREFILTER[1] * (coefficient[i][j - 1][k] + coefficient[i][getLow(j + 1, dim_y - 1)][k])
-						+ BSPLINE_PREFILTER[2] * (coefficient[i][j - 2][k] + coefficient[i][getLow(j + 2, dim_y - 1)][k])
-						+ BSPLINE_PREFILTER[3] * (coefficient[i][j - 3][k] + coefficient[i][getLow(j + 3, dim_y - 1)][k])
-						+ BSPLINE_PREFILTER[4] * (coefficient[i][j - 4][k] + coefficient[i][getLow(j + 4, dim_y - 1)][k])
-						+ BSPLINE_PREFILTER[5] * (coefficient[i][j - 5][k] + coefficient[i][getLow(j + 5, dim_y - 1)][k])
-						+ BSPLINE_PREFILTER[6] * (coefficient[i][j - 6][k] + coefficient[i][getLow(j + 6, dim_y - 1)][k])
-						+ BSPLINE_PREFILTER[7] * (coefficient[i][j - 7][k] + coefficient[i][getLow(j + 7, dim_y - 1)][k]);
-				}
-			}
-		}
-
-
-		//convolution along z-axis
-#pragma omp parallel for
-		for (int j = 0; j < dim_y; j++)
-		{
-			for (int k = 0; k < dim_x; k++)
-			{
-				for (int i = 7; i < dim_z - 7; i++)
-				{
-					coefficient[i][j][k] = BSPLINE_PREFILTER[0] * conv_buffer[i][j][k]
-						+ BSPLINE_PREFILTER[1] * (conv_buffer[i - 1][j][k] + conv_buffer[i + 1][j][k])
-						+ BSPLINE_PREFILTER[2] * (conv_buffer[i - 2][j][k] + conv_buffer[i + 2][j][k])
-						+ BSPLINE_PREFILTER[3] * (conv_buffer[i - 3][j][k] + conv_buffer[i + 3][j][k])
-						+ BSPLINE_PREFILTER[4] * (conv_buffer[i - 4][j][k] + conv_buffer[i + 4][j][k])
-						+ BSPLINE_PREFILTER[5] * (conv_buffer[i - 5][j][k] + conv_buffer[i + 5][j][k])
-						+ BSPLINE_PREFILTER[6] * (conv_buffer[i - 6][j][k] + conv_buffer[i + 6][j][k])
-						+ BSPLINE_PREFILTER[7] * (conv_buffer[i - 7][j][k] + conv_buffer[i + 7][j][k]);
-				}
-				for (int i = 0; i < 7; i++)
-				{
-					coefficient[i][j][k] = BSPLINE_PREFILTER[0] * conv_buffer[i][j][k] +
-						+BSPLINE_PREFILTER[1] * (conv_buffer[getHigh(i - 1, 0)][j][k] + conv_buffer[i + 1][j][k])
-						+ BSPLINE_PREFILTER[2] * (conv_buffer[getHigh(i - 2, 0)][j][k] + conv_buffer[i + 2][j][k])
-						+ BSPLINE_PREFILTER[3] * (conv_buffer[getHigh(i - 3, 0)][j][k] + conv_buffer[i + 3][j][k])
-						+ BSPLINE_PREFILTER[4] * (conv_buffer[getHigh(i - 4, 0)][j][k] + conv_buffer[i + 4][j][k])
-						+ BSPLINE_PREFILTER[5] * (conv_buffer[getHigh(i - 5, 0)][j][k] + conv_buffer[i + 5][j][k])
-						+ BSPLINE_PREFILTER[6] * (conv_buffer[getHigh(i - 6, 0)][j][k] + conv_buffer[i + 6][j][k])
-						+ BSPLINE_PREFILTER[7] * (conv_buffer[getHigh(i - 7, 0)][j][k] + conv_buffer[i + 7][j][k]);
-				}
-				for (int i = dim_z - 7; i < dim_z; i++)
-				{
-					coefficient[i][j][k] = BSPLINE_PREFILTER[0] * conv_buffer[i][j][k]
-						+ BSPLINE_PREFILTER[1] * (conv_buffer[i - 1][j][k] + conv_buffer[getLow(i + 1, dim_z - 1)][j][k])
-						+ BSPLINE_PREFILTER[2] * (conv_buffer[i - 2][j][k] + conv_buffer[getLow(i + 2, dim_z - 1)][j][k])
-						+ BSPLINE_PREFILTER[3] * (conv_buffer[i - 3][j][k] + conv_buffer[getLow(i + 3, dim_z - 1)][j][k])
-						+ BSPLINE_PREFILTER[4] * (conv_buffer[i - 4][j][k] + conv_buffer[getLow(i + 4, dim_z - 1)][j][k])
-						+ BSPLINE_PREFILTER[5] * (conv_buffer[i - 5][j][k] + conv_buffer[getLow(i + 5, dim_z - 1)][j][k])
-						+ BSPLINE_PREFILTER[6] * (conv_buffer[i - 6][j][k] + conv_buffer[getLow(i + 6, dim_z - 1)][j][k])
-						+ BSPLINE_PREFILTER[7] * (conv_buffer[i - 7][j][k] + conv_buffer[getLow(i + 7, dim_z - 1)][j][k]);
-				}
-			}
-		}
-
-		delete3D(conv_buffer);
 	}
 
 	float TricubicBspline::compute(Point3D& location)

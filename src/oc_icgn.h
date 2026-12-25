@@ -66,7 +66,6 @@ namespace opencorr
 	{
 	private:
 		std::unique_ptr<TricubicBspline> tar_interp; //interpolation for generating target subset during iteration
-		std::unique_ptr<Gradient3D4> ref_gradient; //gradient for calculating Hessian matrix of reference subset
 
 		float conv_criterion; //convergence criterion: norm of maximum displacement increment in subset
 		float stop_condition; //stop condition: max iteration
@@ -75,7 +74,7 @@ namespace opencorr
 	public:
 		ICGN3D1(int subset_radius_x, int subset_radius_y, int subset_radius_z, float conv_criterion, float stop_condition, int thread_number);
 
-		void prepareRef(); //calculate gradient matrices of ref image
+		void prepareRef(); //nothing to do; the slopes are worked out for each point
 		void prepareTar(); //calculate interpolation coefficient matrix of tar image
 		void prepare() override;
 
