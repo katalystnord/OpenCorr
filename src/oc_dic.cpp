@@ -69,13 +69,18 @@ namespace opencorr
 		{
 			return true;
 		}
+		masked = enoughValid(poi, valid, ref_subset.size);
+		return masked;
+	}
+
+	bool DIC::enoughValid(POI2D* poi, int valid, int size) const
+	{
 		//both sides in float, so a share sitting exactly on the floor is kept
-		if ((float)valid < min_valid_share * (float)ref_subset.size)
+		if ((float)valid < min_valid_share * (float)size)
 		{
 			poi->result.zncc = (float)STATUS_TOO_FEW_VALID_PIXELS;
 			return false;
 		}
-		masked = true;
 		return true;
 	}
 

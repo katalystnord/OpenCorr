@@ -22,6 +22,14 @@
 
 namespace opencorr
 {
+	//Where a row of a subset goes: each coordinate as a polynomial in x, so that a whole row
+	//is warped without a matrix product for each sample. The square is there for the 2nd order.
+	struct WarpedRow
+	{
+		float x[3], y[3];
+		float z[2];
+	};
+
 	//2D deformation with the 1st order shape function
 	class Deformation2D1
 	{
@@ -38,10 +46,11 @@ namespace opencorr
 		void setDeformation(); // set deformation according to warp_matrix
 		void setDeformation(float u, float ux, float uy, float v, float vx, float vy);
 		void setDeformation(float p[6]);
-		void setDeformation(Deformation2D1& another_deformation);
+		void setDeformation(const Deformation2D1& another_deformation);
 
 		void setWarp(); //update warp_matrix according to deformation
 		Point2D warp(Point2D& location);
+		WarpedRow row(const Point2D& center, float y, float z = 0.f) const;
 	};
 
 	//2D deformation with the 2nd order shape function
@@ -62,11 +71,12 @@ namespace opencorr
 		void setDeformation(float u, float ux, float uy, float uxx, float uxy, float uyy,
 			float v, float vx, float vy, float vxx, float vxy, float vyy);
 		void setDeformation(float p[12]);
-		void setDeformation(Deformation2D2& another_deformation);
-		void setDeformation(Deformation2D1& another_deformation);
+		void setDeformation(const Deformation2D2& another_deformation);
+		void setDeformation(const Deformation2D1& another_deformation);
 
 		void setWarp(); //update warp_matrix according to deformation
 		Point2D warp(Point2D location);
+		WarpedRow row(const Point2D& center, float y, float z = 0.f) const;
 	};
 
 	//3D deformation with the 1st order shape function
@@ -90,10 +100,11 @@ namespace opencorr
 			float v, float vx, float vy, float vz,
 			float w, float wx, float wy, float wz);
 		void setDeformation(float p[12]);
-		void setDeformation(Deformation3D1& another_deformation);
+		void setDeformation(const Deformation3D1& another_deformation);
 
 		void setWarp(); //update warp_matrix according to deformation
 		Point3D warp(Point3D& point);
+		WarpedRow row(const Point3D& center, float y, float z) const;
 	};
 
 }//namespace opencorr

@@ -105,6 +105,40 @@ namespace opencorr
 	}
 
 
+	bool BicubicBspline::sampleRow(const WarpedRow& row, const float* along, int n, const float* weight, float* out) const
+	{
+		const float right = (float)(width - 2), bottom = (float)(height - 2);
+		const size_t line = width;
+		const float* const start = samples.data();
+		for (int i = 0; i < n; i++)
+		{
+			if (weight != nullptr && weight[i] == 0.f)
+			{
+				out[i] = 0.f;
+				continue;
+			}
+			const float x = row.x[0] + along[i] * (row.x[1] + along[i] * row.x[2]);
+			const float y = row.y[0] + along[i] * (row.y[1] + along[i] * row.y[2]);
+			if (!(x >= 1.f && y >= 1.f && x < right && y < bottom))
+			{
+				return false;
+			}
+			const int column = (int)x, above = (int)y;
+			float wx[4], wy[4], sum[4];
+			bicubicWeights(x - column, wx);
+			bicubicWeights(y - above, wy);
+			const float* s = start + (above - 1) * line + column - 1;
+			const float middle = s[line + 1];
+			for (int k = 0; k < 4; k++)
+			{
+				sum[k] = wy[0] * (s[k] - middle) + wy[1] * (s[k + line] - middle)
+					+ wy[2] * (s[k + 2 * line] - middle) + wy[3] * (s[k + 3 * line] - middle);
+			}
+			out[i] = middle + (wx[0] * sum[0] + wx[1] * sum[1] + wx[2] * sum[2] + wx[3] * sum[3]);
+		}
+		return true;
+	}
+
 	//tricubic B-spline interpolation
 	TricubicBspline::TricubicBspline(Image3D& image)
 		: coefficient(nullptr)
@@ -326,6 +360,44 @@ namespace opencorr
 		}
 
 		return value;
+	}
+
+	bool TricubicBspline::sampleRow(const WarpedRow& row, const float* along, int n, const float* weight, float* out) const
+	{
+		const float right = (float)(dim_x - 2), bottom = (float)(dim_y - 2), back = (float)(dim_z - 2);
+		const size_t line = dim_x, slice = line * dim_y;
+		const float* const start = coefficient[0][0];
+		for (int i = 0; i < n; i++)
+		{
+			if (weight != nullptr && weight[i] == 0.f)
+			{
+				out[i] = 0.f;
+				continue;
+			}
+			const float x = row.x[0] + along[i] * row.x[1];
+			const float y = row.y[0] + along[i] * row.y[1];
+			const float z = row.z[0] + along[i] * row.z[1];
+			if (!(x >= 1.f && y >= 1.f && z >= 1.f && x < right && y < bottom && z < back))
+			{
+				return false;
+			}
+			const int column = (int)x, above = (int)y, before = (int)z;
+			const float tx = x - column, ty = y - above, tz = z - before;
+			const float wx[4] = { basis0(tx), basis1(tx), basis2(tx), basis3(tx) };
+			const float wy[4] = { basis0(ty), basis1(ty), basis2(ty), basis3(ty) };
+			const float wz[4] = { basis0(tz), basis1(tz), basis2(tz), basis3(tz) };
+			const float* s = start + (before - 1) * slice + (above - 1) * line + column - 1;
+			float sum[4] = { 0.f, 0.f, 0.f, 0.f };
+			for (int l = 0; l < 4; l++, s += slice)
+			{
+				for (int k = 0; k < 4; k++)
+				{
+					sum[k] += wz[l] * (wy[0] * s[k] + wy[1] * s[k + line] + wy[2] * s[k + 2 * line] + wy[3] * s[k + 3 * line]);
+				}
+			}
+			out[i] = wx[0] * sum[0] + wx[1] * sum[1] + wx[2] * sum[2] + wx[3] * sum[3];
+		}
+		return true;
 	}
 
 }//namespace opencorr

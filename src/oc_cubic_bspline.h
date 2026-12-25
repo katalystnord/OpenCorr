@@ -19,6 +19,7 @@
 
 #include <vector>
 
+#include "oc_deformation.h"
 #include "oc_interpolation.h"
 
 namespace opencorr
@@ -54,9 +55,11 @@ namespace opencorr
 		void setImage(Image2D& image); //set image to process
 
 		void prepare(); //takes the image's values as they are now
-		float compute(Point2D& location);
+		float compute(Point2D& location) override;
 
-		const float* data() const { return samples.data(); } //height rows of width
+		//A row of a warped subset at once: `out` the values at the n columns `along`. False
+		//if one lies out of bounds, except where a weight of 0 says it does not count.
+		bool sampleRow(const WarpedRow& row, const float* along, int n, const float* weight, float* out) const;
 	};
 
 	//the 3D part of module is the implementation of
@@ -91,6 +94,7 @@ namespace opencorr
 
 		void prepare();
 		float compute(Point3D& location);
+		bool sampleRow(const WarpedRow& row, const float* along, int n, const float* weight, float* out) const; //as in 2D
 	};
 
 }//namespace opencorr

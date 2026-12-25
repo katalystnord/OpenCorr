@@ -25,6 +25,14 @@
     square marks at the corners of the picture. SIFT cannot align it. Given the
     corners of the marks, read 0.6 px wrong, the camera move is right to 0.05 px
     all over the picture, tilt included.
+
+ And on 2026-12-26:
+
+10. A center between pixels. The cleanup of 2026-12-24 left the offset out of where
+    the target is sampled, and every answer was wrong by the offset itself; the
+    tests of that path all had an offset of zero.
+11. A solver switched back from a subset for each point to one for all went on in
+    buffers of the last point's size, and crashed.
 */
 
 #include <array>
@@ -403,6 +411,69 @@ int main()
 		c[210].strain.exx = -7.f;
 		few.compute(c);
 		check(c[210].strain.exx != -7.f, "7. and so is the fewest neighbors");
+	}
+
+	{ //10: a stretch, so that the answer belongs to one place only
+		const auto u = [](double x) { return 0.05 * x - 7; };
+		Image2D tar = render(W, H, scene, W, H, [](double x, double y) { return Point2D(float((x + 7) / 1.05), float(y - 1.25)); });
+		std::vector<POI2D> q;
+		std::vector<Point2D> offsets;
+		for (int y = 40; y < 260; y += 20)
+			for (int x = 60; x < 240; x += 20)
+			{
+				POI2D p(x, y);
+				p.deformation.u = (float)std::round(u(x));
+				p.deformation.v = 1;
+				q.push_back(p);
+				offsets.push_back(Point2D(0.7f, -0.4f));
+			}
+		const auto worst = [&](std::vector<POI2D> points, std::function<void(std::vector<POI2D>&)> solve)
+		{
+			solve(points);
+			double off = 0;
+			for (const POI2D& p : points)
+				off = std::max(off, p.result.zncc < 0 ? 99. : std::hypot(p.deformation.u - u(p.x + 0.7), p.deformation.v - 1.25));
+			return off;
+		};
+		ICGN2D1 first(14, 14, 0.001f, 30, 4);
+		ICGN2D2 second(14, 14, 0.001f, 30, 4);
+		first.setImages(ref, tar);
+		first.prepare();
+		second.setImages(ref, tar);
+		second.prepare();
+		const double a = worst(q, [&](std::vector<POI2D>& p) { first.compute(p, offsets); });
+		const double b = worst(q, [&](std::vector<POI2D>& p) { second.compute(p, offsets); });
+		check(a < 0.05 && b < 0.05, "10. a center between pixels, at worst " + std::to_string(a) + " and " + std::to_string(b) + " px off");
+	}
+
+	{ //11
+		Image2D tar = render(W, H, scene, W, H, shifted(2.37, -1.42));
+		std::vector<POI2D> q;
+		for (int y = 40; y < 260; y += 20)
+			for (int x = 40; x < 260; x += 20)
+			{
+				POI2D p(x, y);
+				p.deformation.u = 2;
+				p.deformation.v = -1;
+				p.subset_radius.x = p.subset_radius.y = 9.f;
+				q.push_back(p);
+			}
+		const auto switched = [&](DIC& solver)
+		{
+			solver.setImages(ref, tar);
+			solver.prepare();
+			solver.setSelfAdaptive(true);
+			std::vector<POI2D> small = q, large = q;
+			solver.compute(small);
+			solver.setSelfAdaptive(false);
+			solver.compute(large);
+			const Tally t = tally(large, 2.37, -1.42);
+			return t.right == (int)q.size() && small[0].subset_radius.x == 9.f && large[0].subset_radius.x == 16.f;
+		};
+		ICGN2D1 a(16, 16, 0.001f, 30, 4);
+		ICGN2D2 b(16, 16, 0.001f, 30, 4);
+		ICLM2D1 c(16, 16, 0.001f, 30, 4);
+		check(switched(a) && switched(b) && switched(c), "11. one size for all again, after a size for each point");
 	}
 
 	printf("%d failure(s)\n", failures);

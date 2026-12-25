@@ -119,7 +119,7 @@ namespace opencorr
 
 		int subset_radius_x, subset_radius_y;
 		int thread_number; //OpenMP thread number
-		bool self_adaptive;
+		bool self_adaptive = false;
 
 		DIC();
 		virtual ~DIC() = default;
@@ -143,6 +143,9 @@ namespace opencorr
 		//it masks. Returns false, with the point stamped STATUS_TOO_FEW_VALID_PIXELS, when
 		//too small a share of the subset is valid to correlate. Shared by every 2D solver.
 		bool weighSubset(Subset2D& ref_subset, POI2D* poi, bool& masked) const;
+
+		//the refusal alone, for a solver that weighs the subset itself
+		bool enoughValid(POI2D* poi, int valid, int size) const;
 
 		//true if `poi` can be solved from: its subset lies in the reference image, its starting
 		//displacement is a number, and nothing before this refused it. If not, it is stamped
