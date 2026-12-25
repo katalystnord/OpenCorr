@@ -42,10 +42,19 @@ namespace opencorr
 		this->min_valid_share = min_valid_share;
 	}
 
-	bool DIC::subsetIsMasked(int x, int y, int radius_x, int radius_y) const
+	bool DIC::canStart(POI2D* poi, int radius_x, int radius_y) const
 	{
-		return valid_pixels != nullptr
-			&& valid_pixels->validCount(x, y, radius_x, radius_y) < (2 * radius_x + 1) * (2 * radius_y + 1);
+		if (poi->result.zncc < 0)
+		{
+			return false;
+		}
+		if (!subsetFits(*poi, radius_x, radius_y, ref_img->width, ref_img->height)
+			|| !std::isfinite(poi->deformation.u) || !std::isfinite(poi->deformation.v))
+		{
+			poi->result.zncc = (float)STATUS_INVALID_SUBSET_OR_GUESS;
+			return false;
+		}
+		return true;
 	}
 
 	bool DIC::weighSubset(Subset2D& ref_subset, POI2D* poi, bool& masked) const
@@ -60,13 +69,18 @@ namespace opencorr
 		{
 			return true;
 		}
+		masked = enoughValid(poi, valid, ref_subset.size);
+		return masked;
+	}
+
+	bool DIC::enoughValid(POI2D* poi, int valid, int size) const
+	{
 		//both sides in float, so a share sitting exactly on the floor is kept
-		if ((float)valid < min_valid_share * (float)ref_subset.size)
+		if ((float)valid < min_valid_share * (float)size)
 		{
 			poi->result.zncc = (float)STATUS_TOO_FEW_VALID_PIXELS;
 			return false;
 		}
-		masked = true;
 		return true;
 	}
 

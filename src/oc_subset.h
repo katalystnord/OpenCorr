@@ -26,8 +26,10 @@
 #include <memory>
 #include <set>
 #include <utility>
+#include <vector>
 
 #include "oc_image.h"
+#include "oc_interpolation.h"
 #include "oc_point.h"
 
 namespace opencorr
@@ -94,6 +96,45 @@ namespace opencorr
 	private:
 		std::shared_ptr<std::set<std::pair<int, int>>> obstructed_pixels = std::make_shared<std::set<std::pair<int, int>>>();
 	};
+
+	//true if the whole subset around `center` lies in an image of this size. False for a
+	//center that is not a number.
+	bool subsetFits(const Point2D& center, int radius_x, int radius_y, int width, int height);
+
+	//Fills `samples`, rows by y, from `image` where the deformation puts each pixel of the
+	//subset around `center`. Returns false, with the subset partly filled, if a pixel that
+	//counts falls off the image: a sample there is no gray value, and blended in as one was up
+	//to 0.31 px wrong with nothing to show it. `weight` says which pixels count, nullptr for
+	//all; one that does not may fall anywhere and is left at zero.
+	template <class Image, class Deformation>
+	bool sampleWarped(Eigen::MatrixXf& samples, const Point2D& center, const Image& image, const Deformation& deformation, const Eigen::MatrixXf* weight)
+	{
+		const int rows = (int)samples.rows(), columns = (int)samples.cols();
+		static thread_local std::vector<float> work;
+		work.resize((size_t)3 * columns);
+		float *along = work.data(), *out = along + columns, *counts = out + columns;
+		for (int c = 0; c < columns; c++) along[c] = (float)(c - columns / 2);
+		for (int r = 0; r < rows; r++)
+		{
+			if (weight != nullptr)
+			{
+				for (int c = 0; c < columns; c++) counts[c] = (*weight)(r, c);
+			}
+			if (!image.sampleRow(deformation.row(center, (float)(r - rows / 2)), along, columns, weight ? counts : nullptr, out))
+			{
+				return false;
+			}
+			for (int c = 0; c < columns; c++) samples(r, c) = out[c];
+		}
+		return true;
+	}
+
+	//The same into a target subset; `mask` is the reference subset whose weight counts.
+	template <class Image, class Deformation>
+	bool sampleWarped(Subset2D& subset, const Image& image, const Deformation& deformation, const Subset2D* mask = nullptr)
+	{
+		return sampleWarped(subset.eg_mat, subset.center, image, deformation, mask ? &mask->weight : nullptr);
+	}
 
 	class Subset3D
 	{

@@ -12,13 +12,91 @@
  * More information about OpenCorr can be found at https://www.opencorr.org/
  */
 
+#include <algorithm>
+#include <cmath>
 #include <fstream>
 #include <omp.h>
 
 #include "oc_image.h"
 
+namespace
+{
+	//where in a TIFF the value of its orientation tag is, and whether it asks for a turn;
+	//-1 if it does not, or is no TIFF
+	long turnedTiff(std::ifstream& file, bool& big_endian)
+	{
+		unsigned char head[16] = {};
+		if (!file.read((char*)head, 8)) return -1;
+		if (!(head[0] == 'I' && head[1] == 'I') && !(head[0] == 'M' && head[1] == 'M')) return -1;
+		big_endian = head[0] == 'M';
+		auto number = [&](const unsigned char* p, int bytes) {
+			unsigned long long v = 0;
+			for (int i = 0; i < bytes; i++) v |= (unsigned long long)p[big_endian ? bytes - 1 - i : i] << (8 * i);
+			return v;
+		};
+		const unsigned long long magic = number(head + 2, 2);
+		if (magic != 42 && magic != 43) return -1;
+		const bool wide = magic == 43; //BigTIFF
+		if (wide && !file.read((char*)head + 8, 8)) return -1;
+		unsigned long long at = wide ? number(head + 8, 8) : number(head + 4, 4);
+
+		unsigned char entry[20];
+		const int count_bytes = wide ? 8 : 2, entry_bytes = wide ? 20 : 12;
+		if (!file.seekg((std::streamoff)at) || !file.read((char*)entry, count_bytes)) return -1;
+		const unsigned long long count = std::min(number(entry, count_bytes), 65535ull);
+		at += count_bytes;
+		for (unsigned long long i = 0; i < count; i++, at += entry_bytes)
+		{
+			if (!file.read((char*)entry, entry_bytes)) return -1;
+			if (number(entry, 2) != 274) continue;
+			return number(entry + entry_bytes - (wide ? 8 : 4), 2) > 1 ? (long)(at + entry_bytes - (wide ? 8 : 4)) : -1;
+		}
+		return -1;
+	}
+}
+
 namespace opencorr
 {
+	cv::Mat readStored(const std::string& file_path, int flags)
+	{
+		flags |= cv::IMREAD_IGNORE_ORIENTATION;
+		std::ifstream file(file_path, std::ios::in | std::ios::binary);
+		bool big_endian = false;
+		const long tag = turnedTiff(file, big_endian);
+		if (tag < 0) return cv::imread(file_path, flags);
+
+		//OpenCV turns a TIFF even when asked not to, so it is given one that does not ask
+		//to be turned: in memory, never on disk
+		file.clear();
+		file.seekg(0, std::ios::end);
+		std::vector<uchar> bytes((size_t)file.tellg());
+		file.seekg(0);
+		if (!file.read((char*)bytes.data(), (std::streamsize)bytes.size())) return cv::Mat();
+		bytes[tag] = big_endian ? 0 : 1;
+		bytes[tag + 1] = big_endian ? 1 : 0;
+		return cv::imdecode(bytes, flags);
+	}
+
+	cv::Mat to8Bits(const cv::Mat& image)
+	{
+		if (image.empty() || image.depth() == CV_8U) return image;
+		cv::Mat values;
+		image.convertTo(values, CV_32F);
+		std::vector<float> some;
+		const size_t total = values.total(), step = std::max<size_t>(1, total / 200000);
+		for (size_t i = 0; i < total; i += step)
+		{
+			const float v = values.at<float>(int(i / values.cols), int(i % values.cols));
+			if (std::isfinite(v)) some.push_back(v);
+		}
+		cv::Mat out(values.size(), CV_8U, cv::Scalar(0));
+		if (some.empty()) return out;
+		std::sort(some.begin(), some.end());
+		const size_t cut = some.size() / 1000;
+		const double low = some[cut], high = some[some.size() - 1 - cut];
+		if (high > low) values.convertTo(out, CV_8U, 255.0 / (high - low), -low * 255.0 / (high - low));
+		return out;
+	}
 	//2D image
 	Image2D::Image2D(int width, int height)
 	{
@@ -36,7 +114,8 @@ namespace opencorr
 
 	void Image2D::load(std::string file_path)
 	{
-		cv_mat = cv::imread(file_path, cv::IMREAD_GRAYSCALE);
+		const cv::Mat stored = readStored(file_path);
+		cv_mat = to8Bits(stored);
 
 		if (!cv_mat.data)
 		{
@@ -53,7 +132,7 @@ namespace opencorr
 			eg_mat.resize(height, width);
 		}
 
-		cv::cv2eigen(cv_mat, eg_mat);
+		cv::cv2eigen(stored, eg_mat);
 	}
 
 
@@ -65,7 +144,7 @@ namespace opencorr
 		this->dim_x = dim_x;
 		this->dim_y = dim_y;
 		this->dim_z = dim_z;
-		size = dim_z * dim_y * dim_x;
+		size = (size_t)dim_z * dim_y * dim_x;
 	}
 
 	Image3D::Image3D(std::string file_path)
@@ -85,22 +164,27 @@ namespace opencorr
 
 		if (!file_in.is_open())
 		{
-			std::cerr << "Failed to open bin file: " << file_path << std::endl;
+			throw std::string("Failed to open bin file: " + file_path);
 		}
 
 		//get the length of data
 		file_in.seekg(0, file_in.end);
-		int file_length = file_in.tellg();
+		const long long file_length = (long long)file_in.tellg();
 		file_in.seekg(0, file_in.beg);
-		int data_length = file_length - sizeof(int) * 3;
 
 		//head information is an array of int[3]: dimension of x, y, and z
-		int img_dimension[3];
+		int img_dimension[3] = { 0 };
 		file_in.read((char*)img_dimension, sizeof(int) * 3);
+		const long long held = (file_length - (long long)sizeof(img_dimension)) / (long long)sizeof(float);
+		if (!file_in || img_dimension[0] < 1 || img_dimension[1] < 1 || img_dimension[2] < 1
+			|| held / img_dimension[0] / img_dimension[1] < img_dimension[2])
+		{
+			throw std::string("The bin file does not hold the volume it says it does: " + file_path);
+		}
 		dim_x = img_dimension[0];
 		dim_y = img_dimension[1];
 		dim_z = img_dimension[2];
-		size = dim_z * dim_y * dim_x;
+		size = (size_t)dim_z * dim_y * dim_x;
 
 		//create a 3D matrix and fill it with the data (float) in binary file
 		vol_mat = new3D(dim_z, dim_y, dim_x);
@@ -118,16 +202,24 @@ namespace opencorr
 
 		//read a tiff image consisting of multiple pages and store it in a vector of cv::Mat
 		std::vector<cv::Mat> tiff_mat;
-		if (!cv::imreadmulti(file_path, tiff_mat, cv::IMREAD_GRAYSCALE))
+		if (!cv::imreadmulti(file_path, tiff_mat, cv::IMREAD_GRAYSCALE | cv::IMREAD_ANYDEPTH) || tiff_mat.empty())
 		{
-			std::cerr << "Fail to load multi-page tiff: " + file_path << std::endl;
+			throw std::string("Fail to load multi-page tiff: " + file_path);
+		}
+		for (cv::Mat& page : tiff_mat)
+		{
+			if (page.size() != tiff_mat[0].size())
+			{
+				throw std::string("The pages of the volume differ in size: " + file_path);
+			}
+			page.convertTo(page, CV_32F);
 		}
 
 		//get the three dimensions of 3D image
 		dim_x = tiff_mat[0].cols;
 		dim_y = tiff_mat[0].rows;
 		dim_z = (int)tiff_mat.size();
-		size = dim_z * dim_y * dim_x;
+		size = (size_t)dim_z * dim_y * dim_x;
 
 		//create a 3D matrix and fill it with the data ifnTIFF
 		vol_mat = new3D(dim_z, dim_y, dim_x);
@@ -138,7 +230,7 @@ namespace opencorr
 			for (int j = 0; j < dim_y; j++)
 			{
 				for (int k = 0; k < dim_x; k++) {
-					vol_mat[i][j][k] = (float)tiff_mat[i].at<uchar>(j, k);
+					vol_mat[i][j][k] = tiff_mat[i].at<float>(j, k);
 				}
 			}
 		}
@@ -161,7 +253,7 @@ namespace opencorr
 		}
 		else
 		{
-			std::cerr << "Not binary file or multi-page tiff" << std::endl;
+			throw std::string("Not binary file or multi-page tiff: " + file_path);
 		}
 	}
 
@@ -193,7 +285,7 @@ namespace opencorr
 
 	void ColorfulImage2D::load(std::string file_path)
 	{
-		cv_mat = cv::imread(file_path, cv::IMREAD_COLOR);
+		cv_mat = readStored(file_path, cv::IMREAD_COLOR);
 
 		if (!cv_mat.data)
 		{

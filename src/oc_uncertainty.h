@@ -74,7 +74,7 @@ namespace opencorr
 	class Uncertainty2D : public DIC
 	{
 	private:
-		std::unique_ptr<Interpolation2D> tar_interp; //interpolation for reconstructing perturbed target subsets
+		std::unique_ptr<BicubicBspline> tar_interp; //interpolation for reconstructing perturbed target subsets
 		std::unique_ptr<Gradient2D4> ref_gradient; //gradient of reference image, reused from the same formulation as ICGN2D1
 
 		float noise_std_dev; //Immerkaer noise-std-dev estimate of the reference image, computed once in prepare()

@@ -18,7 +18,9 @@
  * conditions, and disclaimer.
  */
 
+#include <Eigen/Geometry>
 #include <algorithm>
+#include <limits>
 #include <cmath>
 #include <numeric>
 #include <set>
@@ -31,234 +33,374 @@ namespace opencorr
 {
 	namespace
 	{
-		//builds a blob detector for the given minimum blob area. Detector construction only
-		//depends on min_blob_size, which stays constant across an entire threshold-sweep
-		//attempt in detectDots() -- callers build one of these once per attempt and reuse it
-		//across all threshold iterations instead of rebuilding per call.
-		//
-		//filterByColor stays at its default (true, blobColor=0 -- select dark blobs specifically):
-		//this is load-bearing, not incidental -- detectDots() relies on the SAME threshold
-		//producing a dark-blob-only search on not_src (finds donut holes, ~3 results) and on
-		//bi_src (finds plain dots, ~num_grid results); disabling color filtering would make both
-		//passes match bright and dark blobs alike, breaking that separation.
-		//
-		//filterByInertia/filterByConvexity ARE disabled: their strict defaults (minInertiaRatio
-		//~0.1, minConvexity ~0.95) are shape-strictness knobs tuned for near-perfect circles and
-		//can reject legitimate dots on real (noisy/compressed/imperfectly printed) camera images
-		//-- DICe's own equivalent detector setup avoids exactly this by leaving these off. This
-		//doesn't affect which blobs get selected by brightness, only how strict their shape has
-		//to be, so it's safe to relax independently of filterByColor.
-		cv::Ptr<cv::SimpleBlobDetector> makeBlobDetector(int min_blob_size)
+		//a dark patch that may be a dot. It need not even be round: counting along the board to
+		//its rings, and then the size, tell a dot from lettering, dirt or a speckled background
+		struct Dot
 		{
-			cv::SimpleBlobDetector::Params params;
-			params.filterByArea = true;
-			params.minArea = (float)min_blob_size;
-			params.maxArea = 10e4f;
-			params.filterByInertia = false;
-			params.filterByConvexity = false;
-			return cv::SimpleBlobDetector::create(params);
-		}
+			cv::Point2d center; //of its darkness, not of its outline
+			double area; //of the outline, hole included
+			double hole; //area of the hole, 0 for a solid dot
+			double size; //area by how much darkness there is, which blur does not change
+		};
 
-		//detects blob keypoints in img at the given threshold. When donut_test is true,
-		//keeps only blobs whose connected-component "shadow" splits into exactly 3 zones
-		//along a horizontal scan through the blob center (background/ring/hole) --
-		//identifying the "donut" marker dots vs. plain filled dots. invert selects which of
-		//the thresholded image / its complement the blob detector runs on (true: dots are
-		//darker than the background). Mirrors DICe's get_dot_markers() (DICe_OpenCVServerUtils.cpp).
-		std::vector<cv::KeyPoint> findDotMarkers(const cv::Mat& img, int thresh, bool invert, bool donut_test,
-			const cv::Ptr<cv::SimpleBlobDetector>& detector)
+		//The dark patches of a picture, each with the center of its darkness. A patch is dark
+		//against the mean of a window around it, so that light falling off across the board
+		//does not matter; the window has to be wider than a few dots, and since nothing is
+		//known yet about how large the board is in the picture, the caller tries several.
+		std::vector<Dot> findDots(const cv::Mat& smooth, int window, double contrast)
 		{
-			cv::Mat bi_src, not_src;
-			cv::threshold(img, bi_src, thresh, 255, cv::THRESH_BINARY);
-			cv::bitwise_not(bi_src, not_src);
+			cv::Mat dark;
+			cv::adaptiveThreshold(smooth, dark, 255, cv::ADAPTIVE_THRESH_MEAN_C, cv::THRESH_BINARY_INV, window, contrast);
 
-			std::vector<cv::KeyPoint> keypoints;
-			if (invert)
-			{
-				detector->detect(not_src, keypoints);
-			}
-			else
-			{
-				detector->detect(bi_src, keypoints);
-			}
+			std::vector<std::vector<cv::Point>> outlines;
+			std::vector<cv::Vec4i> hierarchy;
+			cv::findContours(dark, outlines, hierarchy, cv::RETR_CCOMP, cv::CHAIN_APPROX_NONE);
 
-			if (keypoints.empty())
+			std::vector<Dot> dots;
+			for (size_t i = 0; i < outlines.size(); i++)
 			{
-				return keypoints;
-			}
-
-			//connected-component labeling is only needed for the donut zone-count test below --
-			//computed here (not unconditionally at the top of the function) so the general
-			//(non-donut) dot-detection pass, and every threshold-sweep iteration that finds no
-			//keypoints at all, don't pay for a full-image labeling pass whose result would be
-			//immediately discarded
-			cv::Mat label_image;
-			cv::Mat stats, centroids;
-			int num_labels = 0;
-			if (donut_test)
-			{
-				if (invert)
+				if (hierarchy[i][3] >= 0) //the outline of a hole
 				{
-					num_labels = cv::connectedComponentsWithStats(bi_src, label_image, stats, centroids, 8, CV_32S);
-				}
-				else
-				{
-					num_labels = cv::connectedComponentsWithStats(not_src, label_image, stats, centroids, 8, CV_32S);
-				}
-			}
-
-			float avg_size = 0.f;
-			for (auto& kp : keypoints)
-			{
-				avg_size += kp.size;
-			}
-			avg_size /= (float)keypoints.size();
-
-			if (!donut_test)
-			{
-				for (int i = (int)keypoints.size() - 1; i >= 0; i--)
-				{
-					if (std::fabs(keypoints[i].size - avg_size) / avg_size > 0.5f)
-					{
-						keypoints.erase(keypoints.begin() + i);
-					}
-				}
-				return keypoints;
-			}
-
-			const int donut_span = std::max(1, (int)(2.f * avg_size));
-			const int width = img.cols;
-			for (int i = (int)keypoints.size() - 1; i >= 0; i--)
-			{
-				int cx = (int)keypoints[i].pt.x;
-				int cy = (int)keypoints[i].pt.y;
-				int x_lo = cx - donut_span;
-				int x_hi = cx + donut_span;
-				if (x_lo < 0 || x_hi >= width || cy < 0 || cy >= img.rows ||
-					label_image.at<int>(cy, x_lo) != label_image.at<int>(cy, x_hi))
-				{
-					keypoints.erase(keypoints.begin() + i);
 					continue;
 				}
-				std::set<int> zones;
-				for (int x = x_lo; x < x_hi; x++)
+				//contourArea() runs through the pixel centers and so misses half a pixel all round
+				const double area = cv::contourArea(outlines[i]) + 0.5 * outlines[i].size();
+				const cv::Rect box = cv::boundingRect(outlines[i]);
+				if (area < 20.0 || area > 0.05 * smooth.total()
+					|| box.x < 3 || box.y < 3 || box.br().x > smooth.cols - 3 || box.br().y > smooth.rows - 3)
 				{
-					zones.insert(label_image.at<int>(cy, x));
+					continue; //a speck, too large, or cut off by the edge of the picture
 				}
-				if (zones.size() != 3)
+				Dot dot;
+				dot.area = area;
+				dot.hole = 0.0;
+				int holes = 0;
+				for (int k = hierarchy[i][2]; k >= 0; k = hierarchy[k][0])
 				{
-					keypoints.erase(keypoints.begin() + i);
-				}
-			}
-
-			//re-derive keypoint size from its connected-component area and drop outliers a
-			//second time. keypoints[i].pt sits at the detected hole's centroid (that's what
-			//makes it a donut detection), and label_image's positive labels here come from the
-			//hole (an isolated component, disconnected from the outer background by the ring)
-			//-- so this measures the HOLE's precise pixel-count area, not the whole ring+hole
-			//marker's area. That's still a real improvement over SimpleBlobDetector's own
-			//kp.size (a coarse diameter estimate of the same hole): a true area comparison
-			//across the 3 markers' holes is a more precise per-marker consistency check,
-			//assuming the 3 markers are printed with matching hole sizes
-			if (keypoints.size() == 3 && num_labels >= 3)
-			{
-				std::vector<int> areas(keypoints.size());
-				float avg_area = 0.f;
-				for (size_t i = 0; i < keypoints.size(); i++)
-				{
-					int label = label_image.at<int>((int)keypoints[i].pt.y, (int)keypoints[i].pt.x);
-					areas[i] = stats.at<int>(label, cv::CC_STAT_AREA);
-					avg_area += (float)areas[i];
-				}
-				avg_area /= (float)keypoints.size();
-				for (int i = (int)keypoints.size() - 1; i >= 0; i--)
-				{
-					if (areas[i] <= 0 || std::fabs((float)areas[i] - avg_area) / avg_area > 2.f)
+					const double hole = cv::contourArea(outlines[k]) - 0.5 * outlines[k].size();
+					if (hole > 0.02 * area) //less is noise
 					{
-						keypoints.erase(keypoints.begin() + i);
+						holes++;
+						dot.hole = hole;
 					}
 				}
-			}
+				if (holes > 1)
+				{
+					continue;
+				}
 
-			return keypoints;
+				//the center of the darkness, over the outline and two pixels more, against the
+				//light just outside: every pixel of the edge counts by how dark it is, where an
+				//outline can only say in or out
+				const cv::Rect around = cv::Rect(box.x - 3, box.y - 3, box.width + 6, box.height + 6)
+					& cv::Rect(0, 0, smooth.cols, smooth.rows);
+				cv::Mat inside = cv::Mat::zeros(around.size(), CV_8U);
+				cv::drawContours(inside, outlines, (int)i, cv::Scalar(255), cv::FILLED, cv::LINE_8, cv::noArray(), 0, -around.tl());
+				cv::Mat wide, wider;
+				cv::dilate(inside, wide, cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(5, 5)));
+				cv::dilate(wide, wider, cv::getStructuringElement(cv::MORPH_RECT, cv::Size(3, 3)));
+				const cv::Mat gray = smooth(around);
+				double light = 0.0;
+				int rim = 0;
+				for (int y = 0; y < around.height; y++)
+				{
+					for (int x = 0; x < around.width; x++)
+					{
+						if (wider.at<uchar>(y, x) && !wide.at<uchar>(y, x))
+						{
+							light += gray.at<uchar>(y, x);
+							rim++;
+						}
+					}
+				}
+				if (rim == 0)
+				{
+					continue;
+				}
+				light /= rim;
+				double sum = 0.0, sum_x = 0.0, sum_y = 0.0;
+				for (int y = 0; y < around.height; y++)
+				{
+					for (int x = 0; x < around.width; x++)
+					{
+						if (wide.at<uchar>(y, x))
+						{
+							const double darkness = light - gray.at<uchar>(y, x);
+							sum += darkness;
+							sum_x += darkness * x;
+							sum_y += darkness * y;
+						}
+					}
+				}
+				if (sum <= 0.0)
+				{
+					continue;
+				}
+				dot.center = cv::Point2d(around.x + sum_x / sum, around.y + sum_y / sum);
+				std::vector<uchar> values;
+				for (int y = 0; y < around.height; y++)
+				{
+					for (int x = 0; x < around.width; x++)
+					{
+						if (inside.at<uchar>(y, x))
+						{
+							values.push_back(gray.at<uchar>(y, x));
+						}
+					}
+				}
+				std::nth_element(values.begin(), values.begin() + values.size() / 2, values.end());
+				dot.size = sum / std::max(1.0, light - values[values.size() / 2]);
+				dots.push_back(dot);
+			}
+			return dots;
 		}
 
-		//orders 3 raw donut keypoints into [origin, x-axis marker, y-axis marker]. For each
-		//of the 3 lines through a pair of markers, counts how many detected dots lie close to
-		//it -- the two longest fiducial rows/columns produce the highest counts. The origin is
-		//the marker common to the two highest-count lines; the remaining two markers are the
-		//x-axis end (on the higher-count of the two remaining lines) and y-axis end.
-		//Mirrors DICe's reorder_keypoints() (DICe_OpenCVServerUtils.cpp).
-		bool reorderMarkers(std::vector<cv::KeyPoint>& markers, const std::vector<cv::KeyPoint>& dots)
+		//the dots of a board by grid position (row * columns + column), -1 where none was found
+		struct Numbered
 		{
-			//line[i] passes through the two markers NOT at index i. Point-to-line distance via
-			//the 2D cross product |cross(p2-p1, q-p1)| / |p2-p1| avoids the slope-based
-			//(y2-y1)/(x2-x1) formula's singularity: two markers sharing (or nearly sharing) an
-			//image x-coordinate -- a real, non-exotic case for a near-fronto-parallel
-			//calibration pose with a near-vertical fiducial column -- would otherwise produce an
-			//Inf/NaN slope, silently zeroing that line's vote instead of the intended failure path
-			cv::Point2f line_p1[3] = { markers[1].pt, markers[0].pt, markers[0].pt };
-			cv::Point2f line_p2[3] = { markers[2].pt, markers[2].pt, markers[1].pt };
-			float count[3] = { 0.f, 0.f, 0.f };
+			std::vector<int> dot;
+			int count = 0;
+		};
 
-			const float dist_tol = 5.f;
-			for (int i = 0; i < 3; i++)
+		//The first step of each axis is the nearest dot on the way to that axis's ring, or
+		//half of that where the first dot is missing. Counting from there has to arrive at
+		//the ring after as many steps as the board has, which few wrong guesses do.
+		bool firstStep(const std::vector<Dot>& dots, int origin, int ring, int steps, cv::Point2d& step)
+		{
+			const cv::Point2d start = dots[origin].center;
+			const cv::Point2d way = dots[ring].center - start;
+			const double length = std::hypot(way.x, way.y);
+			double nearest = 1.001 * length;
+			cv::Point2d first;
+			for (const Dot& dot : dots)
 			{
-				cv::Point2f dir = line_p2[i] - line_p1[i];
-				float len = std::sqrt(dir.x * dir.x + dir.y * dir.y);
-				if (len < 1e-3f)
+				const cv::Point2d to = dot.center - start;
+				const double along = to.dot(way) / length, across = std::fabs(to.cross(way)) / length;
+				if (along > 1.0 && along < nearest && across < 0.15 * along)
 				{
-					continue; //degenerate (coincident) marker pair -- leave this line's count at 0
+					nearest = along;
+					first = to;
 				}
-				for (auto& d : dots)
+			}
+			for (double part : { 1.0, 0.5 })
+			{
+				step = first * part;
+				cv::Point2d here = start, pace = step;
+				for (int i = 0; i < steps; i++)
 				{
-					cv::Point2f rel = d.pt - line_p1[i];
-					float cross = dir.x * rel.y - dir.y * rel.x;
-					float dist = std::fabs(cross) / len;
-					if (dist < dist_tol)
+					const cv::Point2d expected = here + pace;
+					double off = 0.3 * std::hypot(pace.x, pace.y);
+					cv::Point2d next = expected; //a missing dot is stepped over
+					for (const Dot& dot : dots)
 					{
-						count[i] += 1.f;
+						const double distance = std::hypot(dot.center.x - expected.x, dot.center.y - expected.y);
+						if (distance < off)
+						{
+							off = distance;
+							next = dot.center;
+						}
+					}
+					pace = next - here;
+					here = next;
+				}
+				if (here == dots[ring].center)
+				{
+					return true;
+				}
+			}
+			return false;
+		}
+
+		//Numbers the dots outward from the origin ring, each from where its neighbor says it
+		//should be, so that neither perspective nor the lens can add up along a row. Given a
+		//guess at which ring is which; a wrong guess does not arrive at the other two rings
+		//where they should be, and returns nothing. What is not a dot but lies where one
+		//should be is numbered here and dropped by its size in correctForSlant().
+		Numbered numberDots(const std::vector<Dot>& dots, const std::vector<int>& rings, int origin, int x_ring, int y_ring,
+			cv::Point2d step_x, cv::Point2d step_y,
+			int columns, int rows, cv::Point origin_cell, cv::Point x_cell, cv::Point y_cell)
+		{
+			const Numbered none;
+			Numbered result;
+			result.dot.assign((size_t)columns * rows, -1);
+			std::vector<char> used(dots.size(), 0);
+			struct Cell
+			{
+				int column, row;
+				cv::Point2d step_x, step_y;
+			};
+			std::vector<Cell> queue;
+			auto place = [&](int column, int row, int dot, cv::Point2d sx, cv::Point2d sy)
+			{
+				result.dot[(size_t)row * columns + column] = dot;
+				used[dot] = 1;
+				result.count++;
+				queue.push_back({ column, row, sx, sy });
+			};
+			place(origin_cell.x, origin_cell.y, origin, step_x, step_y);
+			for (size_t q = 0; q < queue.size(); q++)
+			{
+				const Cell from = queue[q];
+				const Dot& here = dots[result.dot[(size_t)from.row * columns + from.column]];
+				for (const cv::Point& move : { cv::Point(1, 0), cv::Point(-1, 0), cv::Point(0, 1), cv::Point(0, -1) })
+				{
+					const int column = from.column + move.x, row = from.row + move.y;
+					if (column < 0 || column >= columns || row < 0 || row >= rows || result.dot[(size_t)row * columns + column] >= 0)
+					{
+						continue;
+					}
+					const cv::Point2d step = move.x != 0 ? from.step_x * move.x : from.step_y * move.y;
+					const double reach = 0.3 * std::hypot(step.x, step.y);
+					int best = -1;
+					double best_distance = reach;
+					for (size_t k = 0; k < dots.size(); k++)
+					{
+						const cv::Point2d off = dots[k].center - here.center - step;
+						const double distance = std::hypot(off.x, off.y);
+						if (!used[k] && distance < best_distance)
+						{
+							best = (int)k;
+							best_distance = distance;
+						}
+					}
+					if (best >= 0)
+					{
+						const cv::Point2d taken = (dots[best].center - here.center) * (move.x + move.y);
+						place(column, row, best, move.x != 0 ? taken : from.step_x, move.x != 0 ? from.step_y : taken);
 					}
 				}
 			}
 
-			int order[3] = { 0, 1, 2 };
-			std::sort(order, order + 3, [&](int a, int b2) { return count[a] > count[b2]; });
-
-			std::set<int> side[3] = { { 1, 2 }, { 0, 2 }, { 0, 1 } };
-
-			int origin_idx = -1;
-			for (int a : side[order[0]])
+			//counting to the rings has settled this already; it costs nothing to hold the whole
+			//board to it, and a wrongly numbered board must never get through
+			if (result.dot[(size_t)x_cell.y * columns + x_cell.x] != x_ring || result.dot[(size_t)y_cell.y * columns + y_cell.x] != y_ring)
 			{
-				for (int b2 : side[order[1]])
+				return none;
+			}
+			//What the walk did not reach: beyond a missing dot, or where the board is seen so
+			//steeply that its steps grow too fast. The dots it did number say where the rest are.
+			for (int before = 0; before != result.count && result.count < columns * rows;)
+			{
+				before = result.count;
+				std::vector<cv::Point2f> grid, seen;
+				for (int index = 0; index < columns * rows; index++)
 				{
-					if (a == b2)
+					if (result.dot[index] >= 0)
 					{
-						origin_idx = a;
+						grid.push_back(cv::Point2f((float)(index % columns), (float)(index / columns)));
+						seen.push_back(cv::Point2f(dots[result.dot[index]].center));
+					}
+				}
+				const cv::Mat fitted = cv::findHomography(grid, seen, 0);
+				if (fitted.empty())
+				{
+					break;
+				}
+				const cv::Matx33d h = fitted;
+				const auto at = [&h](double x, double y)
+				{
+					const cv::Vec3d p = h * cv::Vec3d(x, y, 1.0);
+					return cv::Point2d(p[0] / p[2], p[1] / p[2]);
+				};
+				for (int index = 0; index < columns * rows; index++)
+				{
+					if (result.dot[index] >= 0)
+					{
+						continue;
+					}
+					const int column = index % columns, row = index / columns;
+					const cv::Point2d where = at(column, row);
+					const cv::Point2d sx = at(column + 0.5, row) - at(column - 0.5, row), sy = at(column, row + 0.5) - at(column, row - 0.5);
+					double nearest = 0.25 * std::min(std::hypot(sx.x, sx.y), std::hypot(sy.x, sy.y));
+					int best = -1;
+					for (size_t k = 0; k < dots.size(); k++)
+					{
+						const cv::Point2d off = dots[k].center - where;
+						if (!used[k] && std::hypot(off.x, off.y) < nearest)
+						{
+							best = (int)k;
+							nearest = std::hypot(off.x, off.y);
+						}
+					}
+					if (best >= 0)
+					{
+						result.dot[index] = best;
+						used[best] = 1;
+						result.count++;
 					}
 				}
 			}
-			if (origin_idx < 0)
-			{
-				return false; //degenerate marker geometry (e.g. collinear markers)
-			}
 
-			side[order[0]].erase(origin_idx);
-			side[order[1]].erase(origin_idx);
-			if (side[order[0]].empty() || side[order[1]].empty())
+			//and no other place of the board holds a ring
+			for (int ring : rings)
 			{
-				return false;
+				if (ring != origin && ring != x_ring && ring != y_ring && used[ring])
+				{
+					return none;
+				}
 			}
-			int x_idx = *side[order[0]].begin();
-			int y_idx = *side[order[1]].begin();
-			if (x_idx == y_idx)
-			{
-				return false;
-			}
+			return result;
+		}
 
-			std::vector<cv::KeyPoint> ordered = { markers[origin_idx], markers[x_idx], markers[y_idx] };
-			markers = ordered;
-			return true;
+		//Where the board's dots appear to be and where they are differ: a circle seen at a
+		//slant is an ellipse whose middle is not the picture of the circle's middle, by some
+		//0.05 px at 35 degrees on an ordinary board. Moves every center there.
+		//
+		//Drops the dots that are not the size the others are: something lies over part of
+		//them, or touches them, and their middle is not the dot's.
+		void correctForSlant(std::vector<cv::Point2f>& points, std::vector<int>& indices, const std::vector<Dot>& dots, int columns)
+		{
+			std::vector<cv::Point2f> grid;
+			for (int index : indices)
+			{
+				grid.push_back(cv::Point2f((float)(index % columns), (float)(index / columns)));
+			}
+			const cv::Mat found = cv::findHomography(grid, points, 0);
+			if (found.empty())
+			{
+				return;
+			}
+			const cv::Matx33d h = found;
+			//how large a dot is on the board, in grid steps: the same for all of them, so the
+			//middle of what the solid ones say
+			std::vector<double> sizes, own(points.size(), 0.0);
+			for (size_t i = 0; i < points.size(); i++)
+			{
+				if (dots[i].hole == 0.0)
+				{
+					//how large one square of the grid is in the picture, here
+					const double depth = h(2, 0) * grid[i].x + h(2, 1) * grid[i].y + h(2, 2);
+					const double square = std::fabs(cv::determinant(h) / (depth * depth * depth));
+					own[i] = dots[i].size / (CV_PI * square);
+					sizes.push_back(own[i]);
+				}
+			}
+			if (sizes.empty())
+			{
+				return;
+			}
+			std::nth_element(sizes.begin(), sizes.begin() + sizes.size() / 2, sizes.end());
+			const double r2 = sizes[sizes.size() / 2];
+			size_t kept = 0;
+			for (size_t i = 0; i < points.size(); i++)
+			{
+				const cv::Vec3d p = h * cv::Vec3d(grid[i].x, grid[i].y, 1.0);
+				//a circle about (x, y) as a conic, and its picture's middle
+				const double x = grid[i].x, y = grid[i].y;
+				const cv::Matx33d dual(x * x - r2, x * y, x, x * y, y * y - r2, y, x, y, 1.0);
+				const cv::Matx33d image = h * dual * h.t();
+				cv::Point2d shift(image(0, 2) / image(2, 2) - p[0] / p[2], image(1, 2) / image(2, 2) - p[1] / p[2]);
+				//what is missing from a ring is a smaller circle, whose middle is off by less
+				shift *= 1.0 + dots[i].hole / dots[i].area;
+				if (own[i] > 0.0 && std::fabs(own[i] / r2 - 1.0) > 0.15)
+				{
+					continue;
+				}
+				points[kept] = points[i] - cv::Point2f(shift);
+				indices[kept++] = indices[i];
+			}
+			points.resize(kept);
+			indices.resize(kept);
 		}
 	}
 
@@ -293,13 +435,32 @@ namespace opencorr
 
 	CameraCalibrator::~CameraCalibrator() {}
 
+	bool CameraCalibrator::refuse(const std::string& why)
+	{
+		last_problem = why;
+		std::cerr << "CameraCalibrator: " << why << std::endl;
+		return false;
+	}
+
+	const std::string& CameraCalibrator::lastProblem() const
+	{
+		return last_problem;
+	}
+
+	void CameraCalibrator::setSpacing(float spacing_x, float spacing_y)
+	{
+		for (int i = 0; i < (int)object_points_template.size(); i++)
+		{
+			object_points_template[i] = cv::Point3f(i % board_width * spacing_x, i / board_width * spacing_y, 0.f);
+		}
+	}
+
 	bool CameraCalibrator::loadAndCheckSize(const std::string& image_path, cv::Mat& img, cv::Size& size, bool& size_set)
 	{
-		img = cv::imread(image_path, cv::IMREAD_GRAYSCALE);
+		img = to8Bits(readStored(image_path));
 		if (img.empty())
 		{
-			std::cerr << "CameraCalibrator: failed to load image: " << image_path << std::endl;
-			return false;
+			return refuse(std::string("failed to load image: ") + image_path);
 		}
 
 		if (!size_set)
@@ -309,8 +470,8 @@ namespace opencorr
 		}
 		else if (img.size() != size)
 		{
-			std::cerr << "CameraCalibrator: image size mismatch, excluding: " << image_path << std::endl;
-			return false;
+			return refuse("not the size of the others (" + std::to_string(img.cols) + " x " + std::to_string(img.rows)
+				+ " against " + std::to_string(size.width) + " x " + std::to_string(size.height) + "): " + image_path);
 		}
 
 		return true;
@@ -329,8 +490,7 @@ namespace opencorr
 
 		if (!found)
 		{
-			std::cerr << "CameraCalibrator: checkerboard not found, excluding: " << image_path << std::endl;
-			return false;
+			return refuse(std::string("checkerboard not found: ") + image_path);
 		}
 
 		cv::cornerSubPix(img, corners, cv::Size(11, 11), cv::Size(-1, -1),
@@ -350,300 +510,109 @@ namespace opencorr
 			return false;
 		}
 
-		const int num_fiducials_x = board_width;
-		const int num_fiducials_y = board_height;
-		const int num_grid = num_fiducials_x * num_fiducials_y;
-
-		//--- phase 1: sweep thresholds to find exactly 3 donut markers, retrying once at a
-		//    smaller min_blob_size if the first pass fails entirely ---
-		const int threshold_start = 20, threshold_end = 250, threshold_step = 5;
-		int min_blob_size = 100;
-		std::vector<cv::KeyPoint> markers;
-		bool found_markers = false;
-		int good_thresh = threshold_start;
-
-		for (int attempt = 0; attempt < 2 && !found_markers; attempt++)
-		{
-			if (attempt == 1)
-			{
-				min_blob_size = 10;
-			}
-
-			//min_blob_size (the only detector parameter that varies) is constant across this
-			//whole attempt's threshold sweep, so the detector is built once per attempt
-			//instead of once per threshold iteration
-			cv::Ptr<cv::SimpleBlobDetector> detector = makeBlobDetector(min_blob_size);
-
-			int thresh_first = 0, thresh_last = 0;
-			for (int t = threshold_start; t <= threshold_end; t += threshold_step)
-			{
-				markers = findDotMarkers(img, t, true, true, detector);
-				if (markers.size() == 3)
-				{
-					if (thresh_first == 0)
-					{
-						thresh_first = t;
-					}
-					thresh_last = t;
-				}
-				else if (thresh_first != 0)
-				{
-					break;
-				}
-			}
-
-			if (thresh_first != 0)
-			{
-				good_thresh = (thresh_first + thresh_last) / 2;
-				good_thresh -= good_thresh % threshold_step;
-				markers = findDotMarkers(img, good_thresh, true, true, detector);
-				found_markers = (markers.size() == 3);
-			}
-		}
-
-		if (!found_markers)
-		{
-			std::cerr << "CameraCalibrator: could not identify 3 donut marker dots, excluding: " << image_path << std::endl;
-			return false;
-		}
-
-		//--- phase 2: determine a working threshold from the gray level between two markers,
-		//    then detect all dots at that threshold ---
-		float du = markers[1].pt.x - markers[0].pt.x;
-		float dv = markers[1].pt.y - markers[0].pt.y;
-		float mag = std::sqrt(du * du + dv * dv);
-		if (mag < 1.f)
-		{
-			std::cerr << "CameraCalibrator: degenerate marker geometry, excluding: " << image_path << std::endl;
-			return false;
-		}
-		float nu = du / mag, nv = dv / mag;
-
-		int min_gray = 255, max_gray = 0;
-		for (int r = 1; r < (int)mag; r++)
-		{
-			int ix = (int)(markers[0].pt.x + r * nu);
-			int iy = (int)(markers[0].pt.y + r * nv);
-			if (ix < 0 || ix >= img.cols || iy < 0 || iy >= img.rows)
-			{
-				continue;
-			}
-			int g = img.at<uchar>(iy, ix);
-			min_gray = std::min(min_gray, g);
-			max_gray = std::max(max_gray, g);
-		}
-		int dots_thresh = (min_gray + max_gray) / 2;
-
-		//the general dot pass uses the OPPOSITE invert setting from the marker pass: markers
-		//are identified by their hole showing up as an isolated blob on the inverted image
-		//(not_src), while plain dots (solid, no hole) are found directly on the un-inverted
-		//binary image (bi_src) -- confirmed empirically (see dot_target_smoke_test.cpp), also
-		//matches DICe's own get_dot_markers(img_cpy, dots, i_thresh, !invert, ...) call
-		cv::Ptr<cv::SimpleBlobDetector> general_detector = makeBlobDetector(min_blob_size);
-		std::vector<cv::KeyPoint> dots = findDotMarkers(img, dots_thresh, false, false, general_detector);
-		//integer arithmetic (dots.size()*10 < num_grid*7), not dots.size() < num_grid*0.7 --
-		//0.7 has no exact binary floating-point representation, so num_grid*0.7 truncates to
-		//one less than intended for many grid sizes (e.g. 25*0.7 computes as 17.499999...,
-		//truncating to 17 instead of the intended 18), silently accepting one fewer detected
-		//dot than the stated 70% floor actually requires
-		if (dots.size() * 10 < (size_t)num_grid * 7)
-		{
-			//the between-markers gray level didn't produce enough dots -- fall back to the
-			//threshold that worked for marker detection
-			dots = findDotMarkers(img, good_thresh, false, false, general_detector);
-		}
-		if (dots.empty())
-		{
-			std::cerr << "CameraCalibrator: zero dots found, excluding: " << image_path << std::endl;
-			return false;
-		}
-
-		//--- phase 3: identify origin/x-marker/y-marker among the 3 raw markers ---
-		if (!reorderMarkers(markers, dots))
-		{
-			std::cerr << "CameraCalibrator: could not order marker dots into origin/x-axis/y-axis, excluding: " << image_path << std::endl;
-			return false;
-		}
-
-		//--- phase 4: nearest-neighbor grid walk outward from the markers, using OpenCorr's
-		//    own NearestNeighbor (nanoflann-backed) instead of a hand-rolled kd-tree ---
-		std::vector<Point2D> cloud_points;
-		cloud_points.reserve(dots.size() + 3);
-		for (auto& d : dots)
-		{
-			cloud_points.push_back(Point2D(d.pt.x, d.pt.y));
-		}
-		for (auto& mk : markers)
-		{
-			cloud_points.push_back(Point2D(mk.pt.x, mk.pt.y));
-		}
-
-		NearestNeighbor nn;
-		nn.assignPoints(cloud_points);
-		nn.setSearchK(1);
-		nn.constructKdTree();
-
-		std::vector<int> use_count(cloud_points.size(), 0);
-		std::vector<cv::Point2f> dot_grid(num_grid, cv::Point2f(-1.f, -1.f));
-
 		if (dot_origin_to_x_marker <= 1 || dot_origin_to_y_marker <= 1)
 		{
-			std::cerr << "CameraCalibrator: num_fiducials_origin_to_x/y_marker must be > 1" << std::endl;
-			return false;
+			return refuse(std::string("num_fiducials_origin_to_x/y_marker must be > 1"));
 		}
-		if (dot_origin_x < 0 || dot_origin_x >= num_fiducials_x || dot_origin_y < 0 || dot_origin_y >= num_fiducials_y)
+		const cv::Point origin_cell(dot_origin_x, dot_origin_y);
+		const cv::Point x_cell(dot_origin_x + dot_origin_to_x_marker - 1, dot_origin_y);
+		const cv::Point y_cell(dot_origin_x, dot_origin_y + dot_origin_to_y_marker - 1);
+		if (origin_cell.x < 0 || origin_cell.y < 0 || x_cell.x >= board_width || y_cell.y >= board_height)
 		{
-			std::cerr << "CameraCalibrator: origin_x/origin_y must be within [0, num_fiducials_x/y)" << std::endl;
-			return false;
+			return refuse(std::string("a marker lies outside the board, check origin_x/y and num_fiducials_origin_to_x/y_marker"));
 		}
-		float udx = (markers[1].pt.x - markers[0].pt.x) / (float)(dot_origin_to_x_marker - 1);
-		float udy = (markers[1].pt.y - markers[0].pt.y) / (float)(dot_origin_to_x_marker - 1);
-		float vdx = (markers[2].pt.x - markers[0].pt.x) / (float)(dot_origin_to_y_marker - 1);
-		float vdy = (markers[2].pt.y - markers[0].pt.y) / (float)(dot_origin_to_y_marker - 1);
-		//separate acceptance radii for the two axes -- a single shared threshold derived from
-		//only one axis's spacing is wrong whenever pitch/foreshortening differs between the
-		//origin-to-x-marker and origin-to-y-marker directions (non-square dot spacing,
-		//asymmetric marker placement, or ordinary perspective tilt)
-		float dist_threshold_u = 0.25f * udx * udx + 0.25f * udy * udy;
-		float dist_threshold_v = 0.25f * vdx * vdx + 0.25f * vdy * vdy;
 
-		auto tryPlace = [&](int gi, float qx, float qy, bool boundary_check, float dist_threshold) -> bool
-		{
-			if (gi < 0 || gi >= num_grid || dot_grid[gi].x >= 0.f)
-			{
-				return false;
-			}
-			if (boundary_check && (qx < 20.f || qx > size.width - 20.f))
-			{
-				return false;
-			}
-			std::vector<uint32_t> idx;
-			std::vector<float> dist2;
-			if (nn.knnSearch(Point3D(qx, qy, 0.f), 1, idx, dist2) < 1)
-			{
-				return false;
-			}
-			if (dist2[0] >= dist_threshold || use_count[idx[0]] > 0)
-			{
-				return false;
-			}
-			dot_grid[gi] = cv::Point2f(cloud_points[idx[0]].x, cloud_points[idx[0]].y);
-			use_count[idx[0]]++;
-			return true;
-		};
+		cv::Mat smooth;
+		cv::GaussianBlur(img, smooth, cv::Size(), 0.8);
+		cv::Scalar mean, spread;
+		cv::meanStdDev(smooth, mean, spread);
 
-		//x-axis, at/before the origin
-		for (int i = 0; i <= dot_origin_x; i++)
+		const bool own_transpose = board_width == board_height && dot_origin_x == dot_origin_y
+			&& dot_origin_to_x_marker == dot_origin_to_y_marker;
+
+		//every window, and every way of reading its rings; the one that finds most dots wins
+		Numbered best;
+		std::vector<Dot> best_dots;
+		const int longest = std::max(img.cols, img.rows);
+		for (int share : { 6, 14, 32 })
 		{
-			float qx = (i - dot_origin_x) * udx + markers[0].pt.x;
-			float qy = (i - dot_origin_x) * udy + markers[0].pt.y;
-			tryPlace(dot_origin_y * num_fiducials_x + i, qx, qy, true, dist_threshold_u);
-		}
-		if (dot_grid[dot_origin_y * num_fiducials_x + dot_origin_x].x < 0.f)
-		{
-			std::cerr << "CameraCalibrator: could not place origin dot, excluding: " << image_path << std::endl;
-			return false;
-		}
-		//x-axis, past the origin, extrapolating from the last two placed points
-		for (int i = dot_origin_x + 1; i < num_fiducials_x; i++)
-		{
-			int prev = dot_origin_y * num_fiducials_x + i - 1;
-			if (dot_grid[prev].x < 0.f)
+			const std::vector<Dot> dots = findDots(smooth, std::max(15, longest / share) | 1, 0.25 * spread[0]);
+			std::vector<int> rings;
+			for (size_t i = 0; i < dots.size(); i++)
+			{
+				if (dots[i].hole > 0.05 * dots[i].area && dots[i].hole < 0.6 * dots[i].area)
+				{
+					rings.push_back((int)i);
+				}
+			}
+			for (int origin : rings)
+			{
+				//the rings that a count along the board from here arrives at
+				std::vector<std::pair<int, cv::Point2d>> on_x, on_y;
+				for (int ring : rings)
+				{
+					cv::Point2d step;
+					if (ring != origin && firstStep(dots, origin, ring, x_cell.x - origin_cell.x, step))
+					{
+						on_x.push_back({ ring, step });
+					}
+					if (ring != origin && firstStep(dots, origin, ring, y_cell.y - origin_cell.y, step))
+					{
+						on_y.push_back({ ring, step });
+					}
+				}
+				for (const auto& x : on_x)
+				{
+					for (const auto& y : on_y)
+					{
+						if (x.first == y.first)
+						{
+							continue;
+						}
+						//A board that reads the same with rows and columns swapped finds every dot
+						//both ways, and whichever came first won, in the left picture and the right
+						//separately. A camera sees the front of the board, where y lies clockwise
+						//of x with y down.
+						if (own_transpose && x.second.x * y.second.y - x.second.y * y.second.x <= 0)
+						{
+							continue;
+						}
+						Numbered numbered = numberDots(dots, rings, origin, x.first, y.first, x.second, y.second,
+							board_width, board_height, origin_cell, x_cell, y_cell);
+						if (numbered.count > best.count)
+						{
+							best = numbered;
+							best_dots = dots;
+						}
+					}
+				}
+			}
+			if (best.count == board_width * board_height)
 			{
 				break;
 			}
-			float qx, qy;
-			if (i == dot_origin_x + 1)
-			{
-				qx = dot_grid[prev].x + udx;
-				qy = dot_grid[prev].y + udy;
-			}
-			else
-			{
-				int prev2 = dot_origin_y * num_fiducials_x + i - 2;
-				qx = 2.f * dot_grid[prev].x - dot_grid[prev2].x;
-				qy = 2.f * dot_grid[prev].y - dot_grid[prev2].y;
-			}
-			tryPlace(dot_origin_y * num_fiducials_x + i, qx, qy, false, dist_threshold_u);
 		}
-		//one row up from the x-axis
-		for (int i = 0; i < num_fiducials_x; i++)
+		if (best.count == 0)
 		{
-			int base = dot_origin_y * num_fiducials_x + i;
-			if (dot_grid[base].x < 0.f)
-			{
-				continue;
-			}
-			tryPlace((dot_origin_y + 1) * num_fiducials_x + i, dot_grid[base].x + vdx, dot_grid[base].y + vdy, false, dist_threshold_v);
+			return refuse(std::string("could not find all three rings of the board (each must be in the picture): ") + image_path);
 		}
-		//remaining rows above, extrapolating from the two rows below
-		for (int j = dot_origin_y + 2; j < num_fiducials_y; j++)
+		std::vector<Dot> placed;
+		for (int index = 0; index < (int)best.dot.size(); index++)
 		{
-			for (int i = 0; i < num_fiducials_x; i++)
+			if (best.dot[index] >= 0)
 			{
-				int r1 = (j - 1) * num_fiducials_x + i, r2 = (j - 2) * num_fiducials_x + i;
-				if (dot_grid[r1].x < 0.f || dot_grid[r2].x < 0.f)
-				{
-					continue;
-				}
-				tryPlace(j * num_fiducials_x + i, 2.f * dot_grid[r1].x - dot_grid[r2].x, 2.f * dot_grid[r1].y - dot_grid[r2].y, false, dist_threshold_v);
+				placed.push_back(best_dots[best.dot[index]]);
+				dots_out.push_back(cv::Point2f(placed.back().center));
+				grid_indices_out.push_back(index);
 			}
 		}
-		//rows below the x-axis, extrapolating downward
-		for (int j = dot_origin_y - 1; j >= 0; j--)
-		{
-			for (int i = 0; i < num_fiducials_x; i++)
-			{
-				int r1 = (j + 1) * num_fiducials_x + i, r2 = (j + 2) * num_fiducials_x + i;
-				if (dot_grid[r1].x < 0.f || dot_grid[r2].x < 0.f)
-				{
-					continue;
-				}
-				tryPlace(j * num_fiducials_x + i, 2.f * dot_grid[r1].x - dot_grid[r2].x, 2.f * dot_grid[r1].y - dot_grid[r2].y, false, dist_threshold_v);
-			}
-		}
+		correctForSlant(dots_out, grid_indices_out, placed, board_width);
 
-		//--- phase 5: stamp the 3 markers at their known grid indices (exact positions,
-		//    overriding whatever the grid walk may have placed there), assemble output ---
-		int marker_x_col = dot_origin_x + dot_origin_to_x_marker - 1;
-		int marker_y_row = dot_origin_y + dot_origin_to_y_marker - 1;
-		//validate the ROW/COLUMN components individually, not just the flattened total -- a
-		//column overflow (marker_x_col >= num_fiducials_x) can still flatten to a value inside
-		//[0, num_grid) by wrapping into the next row, silently landing on and overwriting an
-		//unrelated, already-placed grid cell instead of failing
-		if (marker_x_col < 0 || marker_x_col >= num_fiducials_x || marker_y_row < 0 || marker_y_row >= num_fiducials_y)
+		//integer arithmetic: 0.7 has no exact binary form, and 25 * 0.7 truncates to 17
+		if ((int)dots_out.size() * 10 < board_width * board_height * 7)
 		{
-			std::cerr << "CameraCalibrator: marker grid position out of range, check num_fiducials_origin_to_x/y_marker" << std::endl;
-			return false;
+			return refuse(std::string("not enough dots found (") + std::to_string(dots_out.size()) + "/" + std::to_string(board_width * board_height) + "): " + image_path);
 		}
-		int marker_origin_idx = dot_origin_y * num_fiducials_x + dot_origin_x;
-		int marker_x_idx = dot_origin_y * num_fiducials_x + marker_x_col;
-		int marker_y_idx = marker_y_row * num_fiducials_x + dot_origin_x;
-		dot_grid[marker_origin_idx] = markers[0].pt;
-		dot_grid[marker_x_idx] = markers[1].pt;
-		dot_grid[marker_y_idx] = markers[2].pt;
-
-		for (int gi = 0; gi < num_grid; gi++)
-		{
-			if (dot_grid[gi].x < 0.f)
-			{
-				continue;
-			}
-			dots_out.push_back(dot_grid[gi]);
-			grid_indices_out.push_back(gi);
-		}
-
-		//see the earlier general-pass check's own comment on why this is integer arithmetic,
-		//not dots_out.size() < num_grid*0.7
-		if (dots_out.size() * 10 < (size_t)num_grid * 7)
-		{
-			std::cerr << "CameraCalibrator: not enough dots found (" << dots_out.size() << "/" << num_grid
-				<< "), excluding: " << image_path << std::endl;
-			dots_out.clear();
-			grid_indices_out.clear();
-			return false;
-		}
-
 		return true;
 	}
 
@@ -660,17 +629,21 @@ namespace opencorr
 
 	bool CameraCalibrator::addImage(const std::string& image_path)
 	{
+		last_problem.clear();
 		std::vector<cv::Point2f> points;
 		std::vector<int> grid_indices;
 		bool found;
+		//a picture that is refused says nothing about the size of the others
+		cv::Size size = mono_image_size;
+		bool size_set = mono_image_size_set;
 
 		if (target_type == CalibrationTargetType::DOT_TARGET)
 		{
-			found = detectDots(image_path, points, grid_indices, mono_image_size, mono_image_size_set);
+			found = detectDots(image_path, points, grid_indices, size, size_set);
 		}
 		else
 		{
-			found = detectCorners(image_path, points, mono_image_size, mono_image_size_set);
+			found = detectCorners(image_path, points, size, size_set);
 			if (found)
 			{
 				grid_indices.resize(object_points_template.size());
@@ -683,6 +656,8 @@ namespace opencorr
 			return false;
 		}
 
+		mono_image_size = size;
+		mono_image_size_set = true;
 		mono_image_points.push_back(points);
 		mono_grid_indices.push_back(grid_indices);
 		return true;
@@ -693,21 +668,37 @@ namespace opencorr
 		return (int)mono_image_points.size();
 	}
 
+	const std::vector<cv::Point2f>& CameraCalibrator::imagePoints(int image) const
+	{
+		return mono_image_points.at(image);
+	}
+
+	const std::vector<int>& CameraCalibrator::gridIndices(int image) const
+	{
+		return mono_grid_indices.at(image);
+	}
+
 	bool CameraCalibrator::addImagePair(const std::string& left_image_path, const std::string& right_image_path)
 	{
+		last_problem.clear();
 		std::vector<cv::Point2f> left_points, right_points;
 		std::vector<int> left_indices, right_indices;
 		bool left_found, right_found;
+		std::string left_problem;
+		cv::Size left_size = left_image_size, right_size = right_image_size; //kept only if the pair is, as in addImage()
+		bool left_size_set = left_image_size_set, right_size_set = right_image_size_set;
 
 		if (target_type == CalibrationTargetType::DOT_TARGET)
 		{
-			left_found = detectDots(left_image_path, left_points, left_indices, left_image_size, left_image_size_set);
-			right_found = detectDots(right_image_path, right_points, right_indices, right_image_size, right_image_size_set);
+			left_found = detectDots(left_image_path, left_points, left_indices, left_size, left_size_set);
+			left_problem = last_problem;
+			right_found = detectDots(right_image_path, right_points, right_indices, right_size, right_size_set);
 		}
 		else
 		{
-			left_found = detectCorners(left_image_path, left_points, left_image_size, left_image_size_set);
-			right_found = detectCorners(right_image_path, right_points, right_image_size, right_image_size_set);
+			left_found = detectCorners(left_image_path, left_points, left_size, left_size_set);
+			left_problem = last_problem;
+			right_found = detectCorners(right_image_path, right_points, right_size, right_size_set);
 			if (left_found)
 			{
 				left_indices.resize(object_points_template.size());
@@ -720,6 +711,10 @@ namespace opencorr
 		//to the calibration (assemble_intersection_object_points() keeps only common points)
 		if (!left_found || !right_found)
 		{
+			if (!left_found && !right_found)
+			{
+				last_problem = left_problem + "; " + last_problem;
+			}
 			return false;
 		}
 
@@ -756,16 +751,66 @@ namespace opencorr
 		//see the general dot-pass check's own comment (detectDots()) on why
 		if (common_indices.size() * 10 < object_points_template.size() * 7)
 		{
-			std::cerr << "CameraCalibrator: too few common points between left/right images (" << common_indices.size()
-				<< "/" << object_points_template.size() << "), excluding pair: "
-				<< left_image_path << " / " << right_image_path << std::endl;
-			return false;
+			return refuse(std::string("too few common points between left/right images (") + std::to_string(common_indices.size()) + "/" + std::to_string(object_points_template.size()) + "): " + left_image_path + " / " + right_image_path);
 		}
 
+		left_image_size = left_size;
+		right_image_size = right_size;
+		left_image_size_set = right_image_size_set = true;
 		stereo_left_points.push_back(common_left);
 		stereo_right_points.push_back(common_right);
 		stereo_grid_indices.push_back(common_indices);
+		pair_used.push_back(1);
 		return true;
+	}
+
+	bool CameraCalibrator::addPairPoints(const std::vector<cv::Point2f>& left_points, const std::vector<cv::Point2f>& right_points,
+		const std::vector<int>& grid_indices, cv::Size left_size, cv::Size right_size)
+	{
+		last_problem.clear();
+		if (left_points.size() != grid_indices.size() || right_points.size() != grid_indices.size() || grid_indices.size() < 6)
+		{
+			return refuse("a pair needs the same points in both pictures, and at least 6");
+		}
+		for (int index : grid_indices)
+		{
+			if (index < 0 || index >= (int)object_points_template.size())
+			{
+				return refuse("a grid index lies outside the board");
+			}
+		}
+		if ((left_image_size_set && left_size != left_image_size) || (right_image_size_set && right_size != right_image_size))
+		{
+			return refuse("not the size of the others");
+		}
+		left_image_size = left_size;
+		right_image_size = right_size;
+		left_image_size_set = right_image_size_set = true;
+		stereo_left_points.push_back(left_points);
+		stereo_right_points.push_back(right_points);
+		stereo_grid_indices.push_back(grid_indices);
+		pair_used.push_back(1);
+		return true;
+	}
+
+	void CameraCalibrator::usePair(int pair, bool use)
+	{
+		pair_used.at(pair) = use ? 1 : 0;
+	}
+
+	const std::vector<cv::Point2f>& CameraCalibrator::leftPoints(int pair) const
+	{
+		return stereo_left_points.at(pair);
+	}
+
+	const std::vector<cv::Point2f>& CameraCalibrator::rightPoints(int pair) const
+	{
+		return stereo_right_points.at(pair);
+	}
+
+	const std::vector<int>& CameraCalibrator::pairGridIndices(int pair) const
+	{
+		return stereo_grid_indices.at(pair);
 	}
 
 	int CameraCalibrator::pairCount() const
@@ -843,7 +888,18 @@ namespace opencorr
 
 	float CameraCalibrator::calibrateStereo(Calibration& left_camera, Calibration& right_camera, CameraExtrinsics& right_extrinsics)
 	{
-		if (stereo_left_points.size() < 2)
+		std::vector<std::vector<cv::Point2f>> left_points, right_points;
+		std::vector<std::vector<cv::Point3f>> object_points;
+		for (size_t i = 0; i < stereo_left_points.size(); i++)
+		{
+			if (pair_used[i])
+			{
+				left_points.push_back(stereo_left_points[i]);
+				right_points.push_back(stereo_right_points[i]);
+				object_points.push_back(objectPointsFor(stereo_grid_indices[i]));
+			}
+		}
+		if (left_points.size() < 2)
 		{
 			//see calibrate()'s own comment -- the same "at least 2 views" floor applies here,
 			//for the same reason (a single pair can't separate intrinsics from extrinsics),
@@ -851,40 +907,53 @@ namespace opencorr
 			//top of that, which is equally underdetermined from a single pair
 			throw std::string("CameraCalibrator::calibrateStereo(): at least 2 successfully-detected image pairs are required "
 				"(a single pair cannot separate intrinsics from extrinsics); have "
-				+ std::to_string(stereo_left_points.size()));
+				+ std::to_string(left_points.size()));
 		}
 
-		std::vector<std::vector<cv::Point3f>> object_points;
-		object_points.reserve(stereo_left_points.size());
-		for (auto& indices : stereo_grid_indices)
+		cv::Mat camera_matrix_l = cv::initCameraMatrix2D(object_points, left_points, left_image_size, 0);
+		cv::Mat camera_matrix_r = cv::initCameraMatrix2D(object_points, right_points, right_image_size, 0);
+		cv::Mat dist_l = cv::Mat::zeros(1, 5, CV_64F), dist_r = dist_l.clone();
+
+		//The start: where the board is in each picture by itself, for cameras of about that
+		//focal length and no lens error, and the middle one of all the ways the pairs then say
+		//the cameras stand to each other. The rest of the way is ours.
+		//Not cv::stereoCalibrate(). It stops when its steps get small, which they do long before
+		//the end when the board was never tilted much: exact points gave a focal length of 2447
+		//to 2810 for a true 2400. And as a mere start it cost far more than all the rest, since
+		//each of its rounds hands one small matrix to a threaded OpenBLAS, which spreads it over
+		//every core.
+		std::vector<cv::Mat> turns, shifts;
+		std::vector<double> ways[6];
+		for (size_t i = 0; i < object_points.size(); i++)
 		{
-			object_points.push_back(objectPointsFor(indices));
+			cv::Mat turn_l, shift_l, turn_r, shift_r, of_l, of_r, between;
+			cv::solvePnP(object_points[i], left_points[i], camera_matrix_l, cv::noArray(), turn_l, shift_l);
+			cv::solvePnP(object_points[i], right_points[i], camera_matrix_r, cv::noArray(), turn_r, shift_r);
+			turns.push_back(turn_l);
+			shifts.push_back(shift_l);
+			cv::Rodrigues(turn_l, of_l);
+			cv::Rodrigues(turn_r, of_r);
+			const cv::Mat turned = of_r * of_l.t();
+			cv::Rodrigues(turned, between);
+			const cv::Mat moved = shift_r - turned * shift_l;
+			for (int k = 0; k < 3; k++)
+			{
+				ways[k].push_back(between.at<double>(k));
+				ways[3 + k].push_back(moved.at<double>(k));
+			}
 		}
-
-		cv::Mat camera_matrix_l = cv::initCameraMatrix2D(object_points, stereo_left_points, left_image_size, 0);
-		cv::Mat camera_matrix_r = cv::initCameraMatrix2D(object_points, stereo_right_points, right_image_size, 0);
-		cv::Mat dist_l, dist_r, R, T, E, F;
-
-		//cv::stereoCalibrate() itself only accepts one combined imageSize (an OpenCV API
-		//limitation, not something this wrapper can route around) -- left_image_size is used,
-		//matching the "world origin at the left camera" convention already used throughout
-		//this class. For a genuinely mismatched-resolution rig this is an approximation.
-		if (left_image_size != right_image_size)
+		cv::Mat rvec(3, 1, CV_64F), T(3, 1, CV_64F), R, F;
+		for (int k = 0; k < 6; k++)
 		{
-			std::cerr << "CameraCalibrator: left/right image sizes differ (" << left_image_size << " vs "
-				<< right_image_size << "); cv::stereoCalibrate() only accepts one combined size, using left's" << std::endl;
+			std::nth_element(ways[k].begin(), ways[k].begin() + ways[k].size() / 2, ways[k].end());
+			(k < 3 ? rvec : T).at<double>(k % 3) = ways[k][ways[k].size() / 2];
 		}
-
-		//CALIB_USE_INTRINSIC_GUESS: without it, cv::stereoCalibrate() silently DISCARDS
-		//camera_matrix_l/camera_matrix_r on input and derives its own initial guess for BOTH
-		//cameras internally from imageSize alone (confirmed empirically: with flags=0, seeding
-		//camera_matrix_l/r with garbage vs. with the correct initCameraMatrix2D() result above
-		//produces bit-identical output) -- silently throwing away the whole point of computing
-		//each camera's own per-image-size intrinsic guess just above. With this flag set, the
-		//already-correct per-camera guesses are used as the optimizer's actual starting point.
-		double rms = cv::stereoCalibrate(object_points, stereo_left_points, stereo_right_points,
-			camera_matrix_l, dist_l, camera_matrix_r, dist_r, left_image_size, R, T, E, F,
-			cv::CALIB_USE_INTRINSIC_GUESS, cv::TermCriteria(cv::TermCriteria::COUNT + cv::TermCriteria::EPS, 1000, 1e-7));
+		stereo_uncertainty = StereoUncertainty();
+		const double rms = refineStereo(object_points, left_points, right_points, camera_matrix_l, dist_l, camera_matrix_r, dist_r,
+			rvec, T, turns, shifts, stereo_uncertainty);
+		cv::Rodrigues(rvec, R);
+		const cv::Matx33d cross(0, -T.at<double>(2), T.at<double>(1), T.at<double>(2), 0, -T.at<double>(0), -T.at<double>(1), T.at<double>(0), 0);
+		F = camera_matrix_r.inv().t() * cv::Mat(cross) * R * camera_matrix_l.inv();
 
 		left_camera.clear();
 		fillIntrinsics(camera_matrix_l, dist_l, left_camera.intrinsics);
@@ -894,8 +963,6 @@ namespace opencorr
 		right_camera.clear();
 		fillIntrinsics(camera_matrix_r, dist_r, right_camera.intrinsics);
 
-		cv::Mat rvec;
-		cv::Rodrigues(R, rvec);
 		right_extrinsics.rx = (float)rvec.at<double>(0);
 		right_extrinsics.ry = (float)rvec.at<double>(1);
 		right_extrinsics.rz = (float)rvec.at<double>(2);
@@ -941,7 +1008,347 @@ namespace opencorr
 			epipolar_residuals.push_back((float)(pair_error / npt));
 		}
 
+		comparePairs(camera_matrix_l, dist_l, camera_matrix_r, dist_r, rvec, T, turns, shifts);
+
 		return (float)rms;
+	}
+
+	void CameraCalibrator::comparePairs(const cv::Mat& matrix_l, const cv::Mat& dist_l, const cv::Mat& matrix_r, const cv::Mat& dist_r,
+		const cv::Mat& turn_between, const cv::Mat& shift_between, const std::vector<cv::Mat>& turns, const std::vector<cv::Mat>& shifts)
+	{
+		cv::Mat between;
+		cv::Rodrigues(turn_between, between);
+		cv::Mat view_l = cv::Mat::eye(3, 4, CV_64F), view_r(3, 4, CV_64F);
+		between.copyTo(view_r.colRange(0, 3));
+		shift_between.copyTo(view_r.col(3));
+
+		pair_results.assign(stereo_left_points.size(), PairResult());
+		size_t solved = 0;
+		for (size_t i = 0; i < stereo_left_points.size(); i++)
+		{
+			PairResult& result = pair_results[i];
+			const std::vector<cv::Point3f> board = objectPointsFor(stereo_grid_indices[i]);
+			const std::vector<cv::Point2f>& left = stereo_left_points[i];
+			const std::vector<cv::Point2f>& right = stereo_right_points[i];
+			result.used = pair_used[i] != 0;
+			result.points = (int)board.size();
+
+			//a pair the calculation used has its place from there, one left out is placed
+			//by its left picture alone
+			cv::Mat turn, shift;
+			if (result.used)
+			{
+				turn = turns[solved];
+				shift = shifts[solved];
+				solved++;
+			}
+			else
+			{
+				cv::solvePnP(board, left, matrix_l, dist_l, turn, shift);
+			}
+			result.turn = cv::Vec3d(turn.reshape(1, 3));
+			result.shift = cv::Vec3d(shift.reshape(1, 3));
+
+			cv::Mat turn_r, shift_r;
+			cv::composeRT(turn, shift, turn_between, shift_between, turn_r, shift_r);
+			std::vector<cv::Point2f> expected_l, expected_r;
+			cv::projectPoints(board, turn, shift, matrix_l, dist_l, expected_l);
+			cv::projectPoints(board, turn_r, shift_r, matrix_r, dist_r, expected_r);
+			const double n = (double)board.size();
+			result.left_error = (float)(cv::norm(left, expected_l, cv::NORM_L2) / std::sqrt(n));
+			result.right_error = (float)(cv::norm(right, expected_r, cv::NORM_L2) / std::sqrt(n));
+
+			//the board as the two cameras measure it, laid over the board as it is
+			std::vector<cv::Point2d> rays_l, rays_r;
+			cv::undistortPoints(std::vector<cv::Point2d>(left.begin(), left.end()), rays_l, matrix_l, dist_l);
+			cv::undistortPoints(std::vector<cv::Point2d>(right.begin(), right.end()), rays_r, matrix_r, dist_r);
+			cv::Mat measured;
+			cv::triangulatePoints(view_l, view_r, rays_l, rays_r, measured);
+			Eigen::Matrix3Xd is(3, board.size()), seen(3, board.size());
+			for (int k = 0; k < (int)board.size(); k++)
+			{
+				is.col(k) << board[k].x, board[k].y, board[k].z;
+				const double w = measured.at<double>(3, k);
+				seen.col(k) << measured.at<double>(0, k) / w, measured.at<double>(1, k) / w, measured.at<double>(2, k) / w;
+			}
+			const Eigen::Matrix4d with_scale = Eigen::umeyama(is, seen, true);
+			result.board_scale = (float)with_scale.block<3, 1>(0, 0).norm();
+			const Eigen::Matrix4d rigid = Eigen::umeyama(is, seen, false);
+			const Eigen::Matrix3Xd off = seen - ((rigid.block<3, 3>(0, 0) * is).colwise() + rigid.block<3, 1>(0, 3));
+			result.board_error = (float)(off.norm() / std::sqrt(n));
+		}
+	}
+
+	double CameraCalibrator::refineStereo(const std::vector<std::vector<cv::Point3f>>& object_points,
+		const std::vector<std::vector<cv::Point2f>>& left_points, const std::vector<std::vector<cv::Point2f>>& right_points,
+		cv::Mat& matrix_l, cv::Mat& dist_l, cv::Mat& matrix_r, cv::Mat& dist_r,
+		cv::Mat& turn_between, cv::Mat& shift_between, std::vector<cv::Mat>& turns, std::vector<cv::Mat>& shifts, StereoUncertainty& uncertainty)
+	{
+		//Levenberg-Marquardt on every number at once. What is wanted is 9 numbers for each
+		//camera (fx fy cx cy k1 k2 p1 p2 k3) and 6 between them; each photograph adds 6 for
+		//where the board was, which are eliminated as they come (Schur complement), so the
+		//matrix to solve stays 24 x 24 however many photographs there are.
+		typedef Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor> Rows;
+		const int shared = 24;
+		const size_t views = object_points.size();
+
+		struct State
+		{
+			Eigen::VectorXd cameras; //left 9, right 9, turn 3, shift 3
+			std::vector<Eigen::VectorXd> places; //turn 3, shift 3 of the board in each photograph
+		};
+		struct Equations
+		{
+			double misfit = 0.0;
+			Eigen::MatrixXd normal; //of the cameras alone
+			Eigen::VectorXd slope;
+			std::vector<Eigen::MatrixXd> place, cross;
+			std::vector<Eigen::VectorXd> place_slope;
+		};
+		const auto vec3 = [](const Eigen::VectorXd& v, int from) { return cv::Mat(cv::Vec3d(v(from), v(from + 1), v(from + 2))).clone(); };
+		const auto matrixOf = [](const Eigen::VectorXd& v, int from)
+		{
+			return cv::Mat(cv::Matx33d(v(from), 0, v(from + 2), 0, v(from + 1), v(from + 3), 0, 0, 1)).clone();
+		};
+		const auto lensOf = [](const Eigen::VectorXd& v, int from)
+		{
+			return cv::Mat(cv::Matx<double, 1, 5>(v(from + 4), v(from + 5), v(from + 6), v(from + 7), v(from + 8))).clone();
+		};
+
+		std::vector<std::vector<cv::Point3d>> board;
+		long measured = 0;
+		for (const auto& points : object_points)
+		{
+			board.emplace_back(points.begin(), points.end());
+			measured += 4 * (long)points.size();
+		}
+
+		const auto equationsAt = [&](const State& at)
+		{
+			Equations e;
+			e.normal = Eigen::MatrixXd::Zero(shared, shared);
+			e.slope = Eigen::VectorXd::Zero(shared);
+			const cv::Mat kl = matrixOf(at.cameras, 0), dl = lensOf(at.cameras, 0), kr = matrixOf(at.cameras, 9), dr = lensOf(at.cameras, 9);
+			const cv::Mat turn = vec3(at.cameras, 18), shift = vec3(at.cameras, 21);
+			for (size_t i = 0; i < views; i++)
+			{
+				const int n = (int)board[i].size();
+				const cv::Mat turn_l = vec3(at.places[i], 0), shift_l = vec3(at.places[i], 3);
+				cv::Mat turn_r, shift_r, dr_dr1, dr_dt1, dr_dr2, dr_dt2, dt_dr1, dt_dt1, dt_dr2, dt_dt2;
+				cv::composeRT(turn_l, shift_l, turn, shift, turn_r, shift_r,
+					dr_dr1, dr_dt1, dr_dr2, dr_dt2, dt_dr1, dt_dt1, dt_dr2, dt_dt2);
+				std::vector<cv::Point2d> expected_l, expected_r;
+				cv::Mat jac_l, jac_r;
+				cv::projectPoints(board[i], turn_l, shift_l, kl, dl, expected_l, jac_l);
+				cv::projectPoints(board[i], turn_r, shift_r, kr, dr, expected_r, jac_r);
+				Eigen::VectorXd off(4 * n);
+				for (int k = 0; k < n; k++)
+				{
+					off(2 * k) = left_points[i][k].x - expected_l[k].x;
+					off(2 * k + 1) = left_points[i][k].y - expected_l[k].y;
+					off(2 * n + 2 * k) = right_points[i][k].x - expected_r[k].x;
+					off(2 * n + 2 * k + 1) = right_points[i][k].y - expected_r[k].y;
+				}
+				e.misfit += off.squaredNorm();
+
+				//columns of projectPoints: turn 3, shift 3, f 2, c 2, lens 5
+				const auto view = [](const cv::Mat& m) { return Eigen::Map<const Rows>(m.ptr<double>(), m.rows, m.cols); };
+				const Rows left = Rows(view(jac_l)).leftCols(15), right = Rows(view(jac_r)).leftCols(15);
+				const Rows turning = right.leftCols(3), shifting = right.middleCols(3, 3);
+				Eigen::MatrixXd of_cameras = Eigen::MatrixXd::Zero(4 * n, shared), of_place(4 * n, 6);
+				of_cameras.block(0, 0, 2 * n, 9) = left.rightCols(9);
+				of_cameras.block(2 * n, 9, 2 * n, 9) = right.rightCols(9);
+				of_cameras.block(2 * n, 18, 2 * n, 3) = turning * view(dr_dr2) + shifting * view(dt_dr2);
+				of_cameras.block(2 * n, 21, 2 * n, 3) = turning * view(dr_dt2) + shifting * view(dt_dt2);
+				of_place.topRows(2 * n) = left.leftCols(6);
+				of_place.block(2 * n, 0, 2 * n, 3) = turning * view(dr_dr1) + shifting * view(dt_dr1);
+				of_place.block(2 * n, 3, 2 * n, 3) = turning * view(dr_dt1) + shifting * view(dt_dt1);
+
+				e.normal += of_cameras.transpose() * of_cameras;
+				e.slope += of_cameras.transpose() * off;
+				e.cross.push_back(of_cameras.transpose() * of_place);
+				e.place.push_back(of_place.transpose() * of_place);
+				e.place_slope.push_back(of_place.transpose() * off);
+			}
+			return e;
+		};
+
+		//the matrix of the cameras alone, scaled to ones on the diagonal, since fx is
+		//thousands and k3 a fraction; damping 0 gives the one the covariance comes from
+		const auto reduced = [&](const Equations& e, double damping, Eigen::VectorXd& slope, Eigen::VectorXd& size)
+		{
+			Eigen::MatrixXd normal = e.normal;
+			normal.diagonal() *= 1.0 + damping;
+			slope = e.slope;
+			for (size_t i = 0; i < views; i++)
+			{
+				Eigen::MatrixXd place = e.place[i];
+				place.diagonal() *= 1.0 + damping;
+				const Eigen::LDLT<Eigen::MatrixXd> solver(place);
+				normal -= e.cross[i] * solver.solve(e.cross[i].transpose());
+				slope -= e.cross[i] * solver.solve(e.place_slope[i]);
+			}
+			size = normal.diagonal().cwiseMax(1e-300).cwiseSqrt();
+			return Eigen::MatrixXd(size.cwiseInverse().asDiagonal() * normal * size.cwiseInverse().asDiagonal());
+		};
+
+		State now;
+		now.cameras.resize(shared);
+		int first = 0;
+		for (const auto& camera : { std::make_pair(matrix_l, dist_l), std::make_pair(matrix_r, dist_r) })
+		{
+			now.cameras(first) = camera.first.at<double>(0, 0);
+			now.cameras(first + 1) = camera.first.at<double>(1, 1);
+			now.cameras(first + 2) = camera.first.at<double>(0, 2);
+			now.cameras(first + 3) = camera.first.at<double>(1, 2);
+			for (int k = 0; k < 5; k++)
+			{
+				now.cameras(first + 4 + k) = camera.second.ptr<double>()[k];
+			}
+			first += 9;
+		}
+		for (int k = 0; k < 3; k++)
+		{
+			now.cameras(18 + k) = turn_between.ptr<double>()[k];
+			now.cameras(21 + k) = shift_between.ptr<double>()[k];
+		}
+		for (size_t i = 0; i < views; i++)
+		{
+			const cv::Vec3d turn(turns[i].reshape(1, 3)), shift(shifts[i].reshape(1, 3));
+			Eigen::VectorXd place(6);
+			place << turn[0], turn[1], turn[2], shift[0], shift[1], shift[2];
+			now.places.push_back(place);
+		}
+
+		Equations equations = equationsAt(now);
+		const double freedom = (double)measured - shared - 6.0 * views;
+		double damping = 1e-3;
+		//one step from where the equations were set up; the cameras' own numbers can be held
+		const auto stepFrom = [&](const State& from, const Equations& e, bool hold_cameras)
+		{
+			Eigen::VectorXd slope, size, step = Eigen::VectorXd::Zero(shared);
+			const Eigen::MatrixXd even = reduced(e, hold_cameras ? 1e-9 : damping, slope, size);
+			const int held = hold_cameras ? 18 : 0, free = shared - held;
+			step.tail(free) = Eigen::MatrixXd(even.bottomRightCorner(free, free)).ldlt()
+				.solve(Eigen::VectorXd(slope.cwiseQuotient(size).tail(free))).cwiseQuotient(size.tail(free));
+			State next = from;
+			next.cameras += step;
+			for (size_t i = 0; i < views; i++)
+			{
+				Eigen::MatrixXd place = e.place[i];
+				place.diagonal() *= 1.0 + (hold_cameras ? 1e-9 : damping);
+				next.places[i] += place.ldlt().solve(e.place_slope[i] - e.cross[i].transpose() * step);
+			}
+			return next;
+		};
+
+		//A focal length, the distances and the turn between the cameras can change together and
+		//leave the pictures almost the same, the more so the flatter the board is held. That
+		//valley is curved, and a straight step along it climbs its wall. So after each step the
+		//positions are given a few steps of their own to come back down to the floor, and only
+		//then is it asked whether the step was a gain.
+		bool arrived = false, cut_short = false;
+		for (int round = 0; round < 300 && damping < 1e12; round++)
+		{
+			//Arrived when the whole way that is left is under a hundredth of the uncertainty
+			//of the numbers themselves. Neither a small step nor a small gain says so: in the
+			//valley of a board held flat both are small a long way from the end.
+			{
+				Eigen::VectorXd slope, size;
+				const Eigen::MatrixXd even = reduced(equations, 0.0, slope, size);
+				const Eigen::VectorXd scaled = slope.cwiseQuotient(size);
+				const double left_to_gain = scaled.dot(even.ldlt().solve(scaled));
+				arrived = left_to_gain >= 0.0 && left_to_gain <= 1e-4 * equations.misfit / std::max(1.0, freedom) + 1e-16 * measured;
+				if (arrived)
+				{
+					break;
+				}
+			}
+			State next = stepFrom(now, equations, false);
+			Equations there = equationsAt(next);
+			for (int settle = 0; settle < 6; settle++)
+			{
+				const State lower = stepFrom(next, there, true);
+				const Equations below = equationsAt(lower);
+				if (!(below.misfit < there.misfit))
+				{
+					break;
+				}
+				const bool settled = there.misfit - below.misfit < 1e-6 * below.misfit;
+				next = lower;
+				there = below;
+				if (settled)
+				{
+					break;
+				}
+			}
+			if (!(there.misfit <= equations.misfit)) //also for a step that led to no number at all
+			{
+				damping *= 10.0;
+				cut_short = true;
+				continue;
+			}
+			now = next;
+			equations = there;
+			damping = std::max(1e-12, damping * (cut_short ? 0.3 : 0.01));
+			cut_short = false;
+		}
+
+		matrix_l = matrixOf(now.cameras, 0);
+		dist_l = lensOf(now.cameras, 0);
+		matrix_r = matrixOf(now.cameras, 9);
+		dist_r = lensOf(now.cameras, 9);
+		turn_between = vec3(now.cameras, 18);
+		shift_between = vec3(now.cameras, 21);
+		for (size_t i = 0; i < views; i++)
+		{
+			turns[i] = vec3(now.places[i], 0);
+			shifts[i] = vec3(now.places[i], 3);
+		}
+
+		//the ordinary covariance of a least-squares fit: the misfit's variance times the inverse
+		Eigen::VectorXd slope, size;
+		const Eigen::MatrixXd even = reduced(equations, 0.0, slope, size);
+		const Eigen::VectorXd variance = even.ldlt().solve(Eigen::MatrixXd::Identity(shared, shared)).diagonal();
+		const auto deviation = [&](int k)
+		{
+			//what the photographs do not determine has no finite uncertainty, and neither has a
+			//fit that was still on its way: a board held within a degree of flat every time
+			return arrived && freedom > 0.0 && variance(k) > 0.0 ? (float)(std::sqrt(equations.misfit / freedom * variance(k)) / size(k))
+				: std::numeric_limits<float>::infinity();
+		};
+		first = 0;
+		for (CameraIntrinsics* camera : { &uncertainty.left, &uncertainty.right })
+		{
+			camera->fx = deviation(first);
+			camera->fy = deviation(first + 1);
+			camera->cx = deviation(first + 2);
+			camera->cy = deviation(first + 3);
+			camera->k1 = deviation(first + 4);
+			camera->k2 = deviation(first + 5);
+			camera->p1 = deviation(first + 6);
+			camera->p2 = deviation(first + 7);
+			camera->k3 = deviation(first + 8);
+			first += 9;
+		}
+		CameraExtrinsics& between = uncertainty.right_extrinsics;
+		between.rx = deviation(18);
+		between.ry = deviation(19);
+		between.rz = deviation(20);
+		between.tx = deviation(21);
+		between.ty = deviation(22);
+		between.tz = deviation(23);
+		return std::sqrt(equations.misfit / (measured / 2)); //rms distance per point and picture, as cv::stereoCalibrate()
+	}
+
+	const PairResult& CameraCalibrator::pairResult(int pair) const
+	{
+		return pair_results.at(pair);
+	}
+
+	const StereoUncertainty& CameraCalibrator::uncertainty() const
+	{
+		return stereo_uncertainty;
 	}
 
 	const std::vector<float>& CameraCalibrator::epipolarResiduals() const

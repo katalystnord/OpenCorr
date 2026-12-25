@@ -12,7 +12,8 @@
  * More information about OpenCorr can be found at https://www.opencorr.org/
  */
 
-#include <omp.h>
+#include <algorithm>
+#include <cmath>
 
 #include "oc_nearest_neighbor.h"
 
@@ -22,56 +23,50 @@ namespace opencorr
 
 	NearestNeighbor::~NearestNeighbor() {}
 
+	void NearestNeighbor::assign(size_t count, const std::function<Point(size_t)>& at)
+	{
+		std::vector<Point>& points = tree->point_cloud.pts;
+		points.clear();
+		points.reserve(count);
+		tree->left_out.clear();
+		for (size_t i = 0; i < count; i++)
+		{
+			const Point point = at(i);
+			if (std::isfinite(point.x) && std::isfinite(point.y) && std::isfinite(point.z))
+			{
+				points.push_back(point);
+			}
+			else
+			{
+				tree->left_out.push_back((uint32_t)points.size());
+			}
+		}
+	}
+
 	void NearestNeighbor::assignPoints(std::vector<Point2D>& point_queue)
 	{
-		auto queue_length = point_queue.size();
-		tree->point_cloud.pts.resize(queue_length);
-#pragma omp parallel for
-		for (int i = 0; i < queue_length; i++)
-		{
-			tree->point_cloud.pts[i].x = point_queue[i].x;
-			tree->point_cloud.pts[i].y = point_queue[i].y;
-			tree->point_cloud.pts[i].z = 0.f;
-		}
+		assign(point_queue.size(), [&](size_t i) { return Point{ point_queue[i].x, point_queue[i].y, 0.f }; });
 	}
 
 	void NearestNeighbor::assignPoints(std::vector<POI2D>& poi_queue)
 	{
-		auto queue_length = poi_queue.size();
-		tree->point_cloud.pts.resize(queue_length);
-#pragma omp parallel for
-		for (int i = 0; i < queue_length; i++)
-		{
-			tree->point_cloud.pts[i].x = poi_queue[i].x;
-			tree->point_cloud.pts[i].y = poi_queue[i].y;
-			tree->point_cloud.pts[i].z = 0.f;
-		}
+		assign(poi_queue.size(), [&](size_t i) { return Point{ poi_queue[i].x, poi_queue[i].y, 0.f }; });
 	}
 
 	void NearestNeighbor::assignPoints(std::vector<Point3D>& point_queue)
 	{
-		auto queue_length = point_queue.size();
-		tree->point_cloud.pts.resize(queue_length);
-#pragma omp parallel for
-		for (int i = 0; i < queue_length; i++)
-		{
-			tree->point_cloud.pts[i].x = point_queue[i].x;
-			tree->point_cloud.pts[i].y = point_queue[i].y;
-			tree->point_cloud.pts[i].z = point_queue[i].z;
-		}
+		assign(point_queue.size(), [&](size_t i) { return Point{ point_queue[i].x, point_queue[i].y, point_queue[i].z }; });
 	}
 
 	void NearestNeighbor::assignPoints(std::vector<POI3D>& poi_queue)
 	{
-		auto queue_length = poi_queue.size();
-		tree->point_cloud.pts.resize(queue_length);
-#pragma omp parallel for
-		for (int i = 0; i < queue_length; i++)
-		{
-			tree->point_cloud.pts[i].x = poi_queue[i].x;
-			tree->point_cloud.pts[i].y = poi_queue[i].y;
-			tree->point_cloud.pts[i].z = poi_queue[i].z;
-		}
+		assign(poi_queue.size(), [&](size_t i) { return Point{ poi_queue[i].x, poi_queue[i].y, poi_queue[i].z }; });
+	}
+
+	uint32_t NearestNeighbor::queueIndex(uint32_t in_tree) const
+	{
+		//left_out holds, for each point left out, how many were kept before it: in order
+		return in_tree + uint32_t(std::upper_bound(tree->left_out.begin(), tree->left_out.end(), in_tree) - tree->left_out.begin());
 	}
 
 	float NearestNeighbor::getSearchRadius() const
@@ -116,70 +111,76 @@ namespace opencorr
 
 	int NearestNeighbor::radiusSearch(Point3D query_point, std::vector<nanoflann::ResultItem<uint32_t, float>>& matches)
 	{
-		float squared_radius = search_radius * search_radius;
-
-		query_coor[0] = query_point.x;
-		query_coor[1] = query_point.y;
-		query_coor[2] = query_point.z;
-
-		nanoflann::SearchParameters params;
-		params.sorted = false;
-
-		int num_matches = (int)tree->kdt_index->radiusSearch(&query_coor[0], squared_radius, matches, params);
-
-		return num_matches;
+		return radiusSearch(query_point, search_radius, matches);
 	}
 
 	int NearestNeighbor::radiusSearch(Point3D query_point, float search_radius, std::vector<nanoflann::ResultItem<uint32_t, float>>& matches)
 	{
-		float squared_radius = search_radius * search_radius;
-
-		query_coor[0] = query_point.x;
-		query_coor[1] = query_point.y;
-		query_coor[2] = query_point.z;
-
+		matches.clear();
+		if (!setQuery(query_point))
+		{
+			return 0;
+		}
 		nanoflann::SearchParameters params;
 		params.sorted = false;
 
-		int num_matches = (int)tree->kdt_index->radiusSearch(&query_coor[0], squared_radius, matches, params);
-
-		return num_matches;
+		tree->kdt_index->radiusSearch(&query_coor[0], search_radius * search_radius, matches, params);
+		for (auto& match : matches)
+		{
+			match.first = queueIndex(match.first);
+		}
+		return (int)matches.size();
 	}
 
 	int NearestNeighbor::knnSearch(Point3D query_point, std::vector<uint32_t>& k_neighbor_idx, std::vector<float>& k_squared_distance)
 	{
-		k_neighbor_idx.resize(search_k);
-		k_squared_distance.resize(search_k);
-
-		query_coor[0] = query_point.x;
-		query_coor[1] = query_point.y;
-		query_coor[2] = query_point.z;
-
-		int num_matches = (int)tree->kdt_index->knnSearch(&query_coor[0], search_k, &k_neighbor_idx[0], &k_squared_distance[0]);
-
-		//in case of insufficient keypoints in the tree than requested
-		k_neighbor_idx.resize(num_matches);
-		k_squared_distance.resize(num_matches);
-
-		return num_matches;
+		return knnSearch(query_point, search_k, k_neighbor_idx, k_squared_distance);
 	}
 
 	int NearestNeighbor::knnSearch(Point3D query_point, int search_k, std::vector<uint32_t>& k_neighbor_idx, std::vector<float>& k_squared_distance)
 	{
-		k_neighbor_idx.resize(search_k);
-		k_squared_distance.resize(search_k);
-
-		query_coor[0] = query_point.x;
-		query_coor[1] = query_point.y;
-		query_coor[2] = query_point.z;
-
-		int num_matches = (int)tree->kdt_index->knnSearch(&query_coor[0], search_k, &k_neighbor_idx[0], &k_squared_distance[0]);
+		int num_matches = 0;
+		if (search_k > 0 && setQuery(query_point))
+		{
+			k_neighbor_idx.resize(search_k);
+			k_squared_distance.resize(search_k);
+			num_matches = (int)tree->kdt_index->knnSearch(&query_coor[0], search_k, &k_neighbor_idx[0], &k_squared_distance[0]);
+		}
 
 		//in case of insufficient keypoints in the tree than requested
 		k_neighbor_idx.resize(num_matches);
 		k_squared_distance.resize(num_matches);
-
+		for (uint32_t& index : k_neighbor_idx)
+		{
+			index = queueIndex(index);
+		}
 		return num_matches;
+	}
+
+	std::vector<uint32_t> NearestNeighbor::around(Point3D query_point, float radius, int at_least)
+	{
+		std::vector<nanoflann::ResultItem<uint32_t, float>> matches;
+		std::vector<uint32_t> indices;
+		if (radiusSearch(query_point, radius, matches) >= at_least)
+		{
+			indices.reserve(matches.size());
+			for (const auto& match : matches)
+			{
+				indices.push_back(match.first);
+			}
+			return indices;
+		}
+		std::vector<float> squared_distance;
+		knnSearch(query_point, at_least, indices, squared_distance);
+		return indices;
+	}
+
+	bool NearestNeighbor::setQuery(const Point3D& point)
+	{
+		query_coor[0] = point.x;
+		query_coor[1] = point.y;
+		query_coor[2] = point.z;
+		return std::isfinite(point.x) && std::isfinite(point.y) && std::isfinite(point.z);
 	}
 
 }//namespace opencorr

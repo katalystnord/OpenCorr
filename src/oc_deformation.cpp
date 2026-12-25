@@ -79,7 +79,7 @@ namespace opencorr
 		setWarp();
 	}
 
-	void Deformation2D1::setDeformation(Deformation2D1& another_deformation)
+	void Deformation2D1::setDeformation(const Deformation2D1& another_deformation)
 	{
 		u = another_deformation.u;
 		ux = another_deformation.ux;
@@ -227,7 +227,7 @@ namespace opencorr
 		setWarp();
 	}
 
-	void Deformation2D2::setDeformation(Deformation2D2& another_deformation)
+	void Deformation2D2::setDeformation(const Deformation2D2& another_deformation)
 	{
 		u = another_deformation.u;
 		ux = another_deformation.ux;
@@ -246,7 +246,7 @@ namespace opencorr
 		setWarp();
 	}
 
-	void Deformation2D2::setDeformation(Deformation2D1& another_deformation)
+	void Deformation2D2::setDeformation(const Deformation2D1& another_deformation)
 	{
 		u = another_deformation.u;
 		ux = another_deformation.ux;
@@ -472,7 +472,7 @@ namespace opencorr
 		setWarp();
 	}
 
-	void Deformation3D1::setDeformation(Deformation3D1& another_deformation)
+	void Deformation3D1::setDeformation(const Deformation3D1& another_deformation)
 	{
 		u = another_deformation.u;
 		ux = another_deformation.ux;
@@ -527,6 +527,26 @@ namespace opencorr
 
 		Point3D new_location(warped_vector(0), warped_vector(1), warped_vector(2));
 		return new_location;
+	}
+
+	WarpedRow Deformation2D1::row(const Point2D& center, float y, float) const
+	{
+		const Eigen::Matrix3f& w = warp_matrix;
+		return { { center.x + (w(0, 1) * y + w(0, 2)), w(0, 0), 0.f }, { center.y + (w(1, 1) * y + w(1, 2)), w(1, 0), 0.f }, { 0.f, 0.f } };
+	}
+
+	WarpedRow Deformation2D2::row(const Point2D& center, float y, float) const
+	{
+		const Matrix6f& w = warp_matrix;
+		return { { center.x + (w(3, 2) * y * y + w(3, 4) * y + w(3, 5)), w(3, 1) * y + w(3, 3), w(3, 0) },
+			{ center.y + (w(4, 2) * y * y + w(4, 4) * y + w(4, 5)), w(4, 1) * y + w(4, 3), w(4, 0) }, { 0.f, 0.f } };
+	}
+
+	WarpedRow Deformation3D1::row(const Point3D& center, float y, float z) const
+	{
+		const Eigen::Matrix4f& w = warp_matrix;
+		return { { center.x + (w(0, 1) * y + w(0, 2) * z + w(0, 3)), w(0, 0), 0.f }, { center.y + (w(1, 1) * y + w(1, 2) * z + w(1, 3)), w(1, 0), 0.f },
+			{ center.z + (w(2, 1) * y + w(2, 2) * z + w(2, 3)), w(2, 0) } };
 	}
 
 }//namespace opencorr

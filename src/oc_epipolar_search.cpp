@@ -59,6 +59,7 @@ namespace opencorr
 	void EpipolarSearch::prepareICGN()
 	{
 		icgn1->setImages(*ref_img, *tar_img);
+		icgn1->setValidPixels(valid_pixels, min_valid_share);
 		icgn1->prepare();
 	}
 
@@ -102,22 +103,7 @@ namespace opencorr
 
 	void EpipolarSearch::updateFundementalMatrix()
 	{
-		//creat transposed inverse intrinsic matrix of right camera
-		Eigen::Matrix3f right_invK_t = view2_cam.intrinsic_matrix.inverse().transpose();
-
-		//create an anti-symmetric matrix of translation vector of right camera
-		Eigen::Matrix3f right_t_antisymmetric;
-		right_t_antisymmetric << 0, -view2_cam.translation_vector(2), view2_cam.translation_vector(1),
-			view2_cam.translation_vector(2), 0, -view2_cam.translation_vector(0),
-			-view2_cam.translation_vector(1), view2_cam.translation_vector(0), 0;
-
-		//create essential matrix of right camera
-		Eigen::Matrix3f right_E = right_t_antisymmetric * view2_cam.rotation_matrix;
-
-		//creat inversed intrinsic matrix of left camera
-		Eigen::Matrix3f left_K = view1_cam.intrinsic_matrix.inverse();
-
-		fundamental_matrix = right_invK_t * right_E * left_K;
+		fundamental_matrix = fundamentalMatrix(view1_cam, view2_cam);
 	}
 
 	void EpipolarSearch::prepare()
@@ -162,8 +148,8 @@ namespace opencorr
 			y_trial = (int)(line_slope * x_trial + line_intercept);
 			current_poi.deformation.u = x_trial - poi->x;
 			current_poi.deformation.v = y_trial - poi->y;
-			if (x_trial - icgn1->subset_radius_x > 0 && x_trial + icgn1->subset_radius_x < icgn1->ref_img->width - 1
-				&& y_trial - icgn1->subset_radius_y > 0 && y_trial + icgn1->subset_radius_y < icgn1->ref_img->height - 1)
+			if (x_trial - icgn1->subset_radius_x > 0 && x_trial + icgn1->subset_radius_x < icgn1->tar_img->width - 1
+				&& y_trial - icgn1->subset_radius_y > 0 && y_trial + icgn1->subset_radius_y < icgn1->tar_img->height - 1)
 			{
 				poi_candidates.push_back(current_poi);
 			}
@@ -172,8 +158,8 @@ namespace opencorr
 			y_trial = (int)(line_slope * x_trial + line_intercept);
 			current_poi.deformation.u = x_trial - poi->x;
 			current_poi.deformation.v = y_trial - poi->y;
-			if (x_trial - icgn1->subset_radius_x > 0 && x_trial + icgn1->subset_radius_x < icgn1->ref_img->width - 1
-				&& y_trial - icgn1->subset_radius_y > 0 && y_trial + icgn1->subset_radius_y < icgn1->ref_img->height - 1)
+			if (x_trial - icgn1->subset_radius_x > 0 && x_trial + icgn1->subset_radius_x < icgn1->tar_img->width - 1
+				&& y_trial - icgn1->subset_radius_y > 0 && y_trial + icgn1->subset_radius_y < icgn1->tar_img->height - 1)
 			{
 				poi_candidates.push_back(current_poi);
 			}
@@ -181,7 +167,7 @@ namespace opencorr
 
 		//coarse check using ICGN1
 		auto queue_size = poi_candidates.size();
-#pragma omp parallel for
+#pragma omp parallel for num_threads(thread_number)
 		for (int i = 0; i < queue_size; i++)
 		{
 			icgn1->compute(&poi_candidates[i]);

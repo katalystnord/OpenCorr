@@ -201,7 +201,7 @@ namespace opencorr
 			//reference-update decision: a percentile of the WHOLE field's ZNCC, not a single
 			//point -- ported from ncorr's DIC_analysis() (prctile_corrcoef/update_corrcoef),
 			//expressed in OpenCorr's higher-is-better ZNCC convention
-			if (reference_update_enabled)
+			if (reference_update_enabled && solver.valid_pixels == nullptr)
 			{
 				//every POI counts toward the trigger, including outright correlation
 				//failures (their raw negative StatusFlag sentinel sorts below any realistic

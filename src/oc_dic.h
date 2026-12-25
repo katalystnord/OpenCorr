@@ -119,7 +119,7 @@ namespace opencorr
 
 		int subset_radius_x, subset_radius_y;
 		int thread_number; //OpenMP thread number
-		bool self_adaptive;
+		bool self_adaptive = false;
 
 		DIC();
 		virtual ~DIC() = default;
@@ -137,15 +137,20 @@ namespace opencorr
 		float min_valid_share = kDefaultMinValidShare;
 		void setValidPixels(const ValidPixelMask2D* mask, float min_valid_share = kDefaultMinValidShare);
 
-		//true if a mask is set and the subset centred on (x, y) reaches an invalid pixel
-		bool subsetIsMasked(int x, int y, int radius_x, int radius_y) const;
-
 		//Fills `ref_subset`'s weight from the mask, at the subset's current centre, and says
 		//through `masked` whether the mask reaches it at all. A subset it does not reach goes
 		//down the solver's unmasked path untouched, so a mask changes nothing away from what
 		//it masks. Returns false, with the point stamped STATUS_TOO_FEW_VALID_PIXELS, when
 		//too small a share of the subset is valid to correlate. Shared by every 2D solver.
 		bool weighSubset(Subset2D& ref_subset, POI2D* poi, bool& masked) const;
+
+		//the refusal alone, for a solver that weighs the subset itself
+		bool enoughValid(POI2D* poi, int valid, int size) const;
+
+		//true if `poi` can be solved from: its subset lies in the reference image, its starting
+		//displacement is a number, and nothing before this refused it. If not, it is stamped
+		//STATUS_INVALID_SUBSET_OR_GUESS, or keeps the reason it already has.
+		bool canStart(POI2D* poi, int radius_x, int radius_y) const;
 
 		virtual void prepare() = 0;
 		virtual void compute(POI2D* poi) = 0;

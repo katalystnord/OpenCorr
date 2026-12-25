@@ -116,7 +116,7 @@ namespace opencorr
 	{
 	private:
 		std::string file_path;
-		std::string delimiter;
+		std::string delimiter = ",";
 		int dim_x, dim_y, dim_z;
 
 	public:

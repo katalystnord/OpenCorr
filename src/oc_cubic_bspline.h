@@ -17,6 +17,9 @@
 #ifndef  _CUBIC_BSPLINE_H_
 #define  _CUBIC_BSPLINE_H_
 
+#include <vector>
+
+#include "oc_deformation.h"
 #include "oc_interpolation.h"
 
 namespace opencorr
@@ -25,52 +28,34 @@ namespace opencorr
 	//Z. Pan et al, Theoretical and Applied Mechanics Letters (2016) 6(3): 126-130.
 	//https://doi.org/10.1016/j.taml.2016.04.003
 
+	//The weights of the four samples around a place `t` of the way from the second to the third.
+	//B * C of the paper: the cubic B-spline basis times what makes it go through the samples.
+	inline float bicubicWeight0(float t) { return t * (-198.f + t * (342.f - 144.f * t)) * (1.f / 336.f); }
+	inline float bicubicWeight1(float t) { return 1.f + t * (-18.f + t * (-702.f + 384.f * t)) * (1.f / 336.f); }
+	inline float bicubicWeight2(float t) { return t * (270.f + t * (450.f - 384.f * t)) * (1.f / 336.f); }
+	inline float bicubicWeight3(float t) { return t * (-54.f + t * (-90.f + 144.f * t)) * (1.f / 336.f); }
+
 	class BicubicBspline : public Interpolation2D
 	{
 	private:
-		float**** coefficient = nullptr;
-
-		//B
-		const float FUNCTION_MATRIX[4][4] =
-		{
-			{ -1.0f / 6.0f, 3.0f / 6.0f, -3.0f / 6.0f, 1.0f / 6.0f },
-			{ 3.0f / 6.0f, -6.0f / 6.0f, 3.0f / 6.0f, 0.0f },
-			{ -3.0f / 6.0f, 0.0f, 3.0f / 6.0f, 0.0f },
-			{ 1.0f / 6.0f, 4.0f / 6.0f, 1.0f / 6.0f, 0.0f }
-		};
-
-		//C
-		const float CONTROL_MATRIX[4][4] =
-		{
-			{ 71.0f / 56.0f, -19.0f / 56.0f, 5.0f / 56.0f, -1.0f / 56.0f },
-			{ -19.0f / 56.0f, 95.0f / 56.0f, -25.0f / 56.0f, 5.0f / 56.0f },
-			{ 5.0f / 56.0f, -25.0f / 56.0f, 95.0f / 56.0f, -19.0f / 56.0f },
-			{ -1.0f / 56.0f, 5.0f / 56.0f, -19.0f / 56.0f, 71.0f / 56.0f }
-		};
-
-		//BC = B * C
-		const float BC_MATRIX[4][4] =
-		{
-			{ -144.0f / 336.0f, 384.0f / 336.0f, -384.0f / 336.0f, 144.0f / 336.0f },
-			{ 342.0f / 336.0f, -702.0f / 336.0f, 450.0f / 336.0f, -90.0f / 336.0f },
-			{ -198.0f / 336.0f, -18.0f / 336.0f, 270.0f / 336.0f, -54.0f / 336.0f },
-			{ 0.0f, 1.0f, 0.0f, 0.0f}
-		};
+		//The target's own values, row by row. The weights of the sixteen around a location
+		//are worked out when it is asked for. A table of coefficients for each pixel stood
+		//here before: 104 bytes a pixel against 4, and slower, being mostly read from memory.
+		std::vector<float> samples;
 
 	public:
-		//sentinel returned by compute() for a location too close to the image border for the
-		//interpolation stencil, or NaN -- named so callers comparing against it (e.g.
-		//CrackResidual2D) reference this constant instead of a bare literal that would
-		//silently drift out of sync with compute()'s own value
-		static constexpr float OUT_OF_BOUNDS = -1.f;
 
 		BicubicBspline(Image2D& image);
-		~BicubicBspline();
+		~BicubicBspline() = default;
 
 		void setImage(Image2D& image); //set image to process
 
-		void prepare();
-		float compute(Point2D& location);
+		void prepare(); //takes the image's values as they are now
+		float compute(Point2D& location) override;
+
+		//A row of a warped subset at once: `out` the values at the n columns `along`. False
+		//if one lies out of bounds, except where a weight of 0 says it does not count.
+		bool sampleRow(const WarpedRow& row, const float* along, int n, const float* weight, float* out) const;
 	};
 
 	//the 3D part of module is the implementation of
@@ -96,8 +81,7 @@ namespace opencorr
 		};
 
 	public:
-		//see BicubicBspline::OUT_OF_BOUNDS above -- same convention, 3D counterpart
-		static constexpr float OUT_OF_BOUNDS = -1.f;
+		static constexpr float OUT_OF_BOUNDS = Interpolation2D::OUT_OF_BOUNDS;
 
 		TricubicBspline(Image3D& image);
 		~TricubicBspline();
@@ -106,6 +90,7 @@ namespace opencorr
 
 		void prepare();
 		float compute(Point3D& location);
+		bool sampleRow(const WarpedRow& row, const float* along, int n, const float* weight, float* out) const; //as in 2D
 	};
 
 }//namespace opencorr

@@ -59,6 +59,11 @@ namespace opencorr
 	//   (losing the target, jumping to a spurious match) even on a frame
 	//   where the field as a whole is tracking fine.
 	//
+	//Under a mask (DIC::setValidPixels()) the reference is not updated, even
+	//where it is enabled: the mask describes the first frame, and round a hole
+	//that moves with the specimen the next reference would be measured on what
+	//shows through it. A caller that can carry the mask along re-anchors itself.
+	//
 	//The actual correlation math is unchanged: this class only orchestrates
 	//repeated calls to a caller-supplied, already-constructed DIC solver
 	//(ICGN2D1 etc.) across a frame sequence -- composition, not a new

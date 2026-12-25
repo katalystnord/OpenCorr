@@ -65,14 +65,13 @@ namespace opencorr
 			deformed_positions[i].y = poi_queue[i].y + poi_queue[i].deformation.v;
 		}
 
-#pragma omp parallel for
-		for (int i = 0; i < thread_number; i++)
+		//one tree, which every thread reads through a searcher of its own
+		instance_pool[0]->clear();
+		instance_pool[0]->assignPoints(deformed_positions);
+		instance_pool[0]->constructKdTree();
+		for (int i = 1; i < thread_number; i++)
 		{
-			instance_pool[i]->clear();
-			instance_pool[i]->assignPoints(deformed_positions);
-			instance_pool[i]->setSearchRadius(search_radius);
-			instance_pool[i]->setSearchK(neighbor_number_min);
-			instance_pool[i]->constructKdTree();
+			instance_pool[i]->shareTreeFrom(*instance_pool[0]);
 		}
 	}
 
@@ -111,24 +110,11 @@ namespace opencorr
 
 				Point3D query_point((float)x, (float)y, 0.f);
 
-				//search the neighbor POIs in a subregion of given radius, falling back to KNN
-				//if too few are found -- same two-step pattern as Strain::compute()
-				std::vector<uint32_t> neighbor_idx;
-				std::vector<nanoflann::ResultItem<uint32_t, float>> current_matches;
-				int neighbor_num = neighbor_search->radiusSearch(query_point, current_matches);
-				if (neighbor_num >= neighbor_number_min)
-				{
-					neighbor_idx.resize(neighbor_num);
-					for (int i = 0; i < neighbor_num; i++)
-					{
-						neighbor_idx[i] = current_matches[i].first;
-					}
-				}
-				else
-				{
-					std::vector<float> squared_distance;
-					neighbor_num = neighbor_search->knnSearch(query_point, neighbor_idx, squared_distance);
-				}
+				//Only the POIs in reach. Taking the nearest ones instead, however far, carried the
+				//fit out to where nothing was measured and reported the error of that as a crack:
+				//57 gray levels at 20 to 40 px beyond the last point of a smooth field.
+				std::vector<nanoflann::ResultItem<uint32_t, float>> matches;
+				const int neighbor_num = neighbor_search->radiusSearch(query_point, search_radius, matches);
 
 				if (neighbor_num < neighbor_number_min)
 				{
@@ -146,9 +132,9 @@ namespace opencorr
 				good_neighbor_idx.reserve(neighbor_num);
 				for (int i = 0; i < neighbor_num; i++)
 				{
-					if (poi_queue[neighbor_idx[i]].result.zncc >= 0.f)
+					if (poi_queue[matches[i].first].result.zncc >= 0.f)
 					{
-						good_neighbor_idx.push_back(neighbor_idx[i]);
+						good_neighbor_idx.push_back(matches[i].first);
 					}
 				}
 

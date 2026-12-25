@@ -23,7 +23,8 @@
 #ifndef _PHASE_CORRELATION_H_
 #define _PHASE_CORRELATION_H_
 
-#include "fftw3.h"
+#include <complex>
+#include <vector>
 
 #include "oc_image.h"
 
@@ -38,12 +39,8 @@ namespace opencorr
 	//FFT, peak location with signed-wraparound conversion, plus DICe's
 	//spurious-(0,0)-peak workaround).
 	//
-	//Deliberately uses OpenCorr's existing FFTW dependency (already linked
-	//in for FFTCC2D, see oc_fftcc.h) instead of vendoring DICe's bundled
-	//KissFFT: FFTW does the 2D transform natively in one call rather than
-	//DICe's manual separable row-then-column loop over 1D KissFFT calls, and
-	//it avoids carrying two different FFT libraries for two conceptually
-	//similar features.
+	//The transforms are those of oc_fourier.h, as FFTCC2D's are, rather than DICe's bundled
+	//KissFFT and its separate loops over rows and columns.
 	//
 	//Complements, not replaces, OpenCorr's existing initial-guess mechanisms
 	//(FFTCC2D, FeatureAffine2D): those work at the scale of one subset window;
@@ -57,7 +54,7 @@ namespace opencorr
 	//per-thread scratch state because they're called from inside an OpenMP loop over
 	//POIs), PhaseCorrelation2D is meant to run once per image pair as a whole-image
 	//initializer BEFORE the per-POI parallel stage, not inside it -- so it keeps a
-	//single set of FFTW buffers/plans as instance state rather than pooling them. If a
+	//single set of buffers as instance state rather than pooling them. If a
 	//caller does need concurrent calls (e.g. processing several independent image pairs
 	//in parallel), construct one instance per thread.
 
@@ -89,14 +86,11 @@ namespace opencorr
 		int width, height;
 		bool hamming_window;
 
-		fftwf_complex* buf_a;
-		fftwf_complex* buf_b;
-		fftwf_complex* buf_result;
-		fftwf_plan plan_forward_a;
-		fftwf_plan plan_forward_b;
-		fftwf_plan plan_inverse;
+		std::vector<std::complex<float>> buf_a;
+		std::vector<std::complex<float>> buf_b;
+		std::vector<std::complex<float>> buf_result;
 
-		void fillWindowed(Image2D& image, fftwf_complex* buf);
+		void fillWindowed(Image2D& image, std::vector<std::complex<float>>& buf);
 	};
 
 }//namespace opencorr

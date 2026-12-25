@@ -173,6 +173,15 @@ namespace opencorr
 		//is not used with it, since a tilted camera has no single scale.
 		void setPerspective(bool on);
 
+		//points already known to be the same place in both images, such as the corners of
+		//coded markers, in place of the SIFT matches: for ground that carries no speckle, or
+		//whose speckle is gone. Good to a few pixels is enough. Each is also a place the
+		//refinement correlates, beside the grid, so the answer is as good as the correlation
+		//of the marks themselves and not as good as the points given. They have to be spread
+		//out: two marks close together say little about the far side of the picture.
+		void setMatches(const std::vector<Point2D>& reference, const std::vector<Point2D>& target);
+		void clearMatches();
+
 		AlignmentResult compute();
 
 	private:
@@ -187,6 +196,7 @@ namespace opencorr
 		bool has_known_length = false;
 		bool perspective = false;
 		Point2D known_length[2];
+		std::vector<Point2D> given_reference, given_target;
 	};
 
 }//namespace opencorr

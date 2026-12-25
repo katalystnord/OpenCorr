@@ -17,33 +17,27 @@
 #ifndef _FFTCC_H_
 #define _FFTCC_H_
 
+#include <complex>
 #include <vector>
-#include "fftw3.h"
 
 #include "oc_dic.h"
 
 namespace opencorr
 {
-	class FFTW
+	//What one thread needs to correlate one subset at a time.
+	struct FFTCCBuffers
 	{
-	public:
-		float* ref_subset;
-		float* tar_subset;
-		float* zncc;
-		fftwf_complex* ref_freq;
-		fftwf_complex* tar_freq;
-		fftwf_complex* zncc_freq;
-		fftwf_plan ref_plan;
-		fftwf_plan tar_plan;
-		fftwf_plan zncc_plan;
+		std::vector<int> dims; //slowest first
+		std::vector<float> ref_subset;
+		std::vector<float> tar_subset;
+		std::vector<float> zncc;
+		std::vector<std::complex<float>> ref_freq;
+		std::vector<std::complex<float>> tar_freq;
 
-		static std::unique_ptr<FFTW> allocate(int subset_radius_x, int subset_radius_y);
-		static std::unique_ptr<FFTW> allocate(int subset_radius_x, int subset_radius_y, int subset_radius_z);
+		explicit FFTCCBuffers(const std::vector<int>& dims);
 
-		static void release(std::unique_ptr<FFTW>& instance);
-
-		static void update(std::unique_ptr<FFTW>& instance, int subset_radius_x, int subset_radius_y);
-		static void update(std::unique_ptr<FFTW>&, int subset_radius_x, int subset_radius_y, int subset_radius_z);
+		//zncc = the cross correlation of the two subsets, for every shift of the target
+		void correlate();
 	};
 
 
@@ -51,11 +45,15 @@ namespace opencorr
 	//Z. Jiang et al, Optics and Lasers in Engineering (2015) 65: 93-102.
 	//https://doi.org/10.1016/j.optlaseng.2014.06.011
 
+	//⚑ A starting guess, not a measurement. A point it cannot place (its subset off either
+	//image, or wholly masked) is handed back as it came, zncc 0, for the solver that
+	//follows to judge: a failure code here would have ICGN refuse points it can solve from
+	//the guess they already had. Used alone, take zncc 0 as not measured.
 	class FFTCC2D : public DIC
 	{
 	private:
-		std::vector<std::unique_ptr<FFTW>> instance_pool; //pool of FFTW instances for multi-thread processing
-		std::unique_ptr<FFTW>& getInstance(int tid); //get an instance according to the number of current thread id
+		std::vector<FFTCCBuffers> instance_pool; //one for each thread
+		FFTCCBuffers& getInstance(int tid); //get an instance according to the number of current thread id
 
 	public:
 		FFTCC2D(int subset_radius_x, int subset_radius_y, int thread_number);
@@ -75,8 +73,8 @@ namespace opencorr
 	class FFTCC3D : public DVC
 	{
 	private:
-		std::vector<std::unique_ptr<FFTW>> instance_pool; //pool of FFTW instances for multi-thread processing
-		std::unique_ptr<FFTW>& getInstance(int tid); //get an instance according to the number of current thread id
+		std::vector<FFTCCBuffers> instance_pool; //one for each thread
+		FFTCCBuffers& getInstance(int tid); //get an instance according to the number of current thread id
 
 	public:
 		FFTCC3D(int subset_radius_x, int subset_radius_y, int subset_radius_z, int thread_number);

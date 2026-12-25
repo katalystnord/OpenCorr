@@ -42,7 +42,7 @@ that application does with the engine is at
 Modules added on `surview-dev` so far:
 
 - Uncertainty quantification (sigma/beta metrics) - [#2](https://github.com/katalystnord/OpenCorr/issues/2)
-- Camera calibration: checkerboard and dot-target/donut-marker detection, plus a stereo epipolar quality metric - [#3](https://github.com/katalystnord/OpenCorr/issues/3)
+- Camera calibration: checkerboard and dot-target/donut-marker detection, stereo calibration carried to its true end with the uncertainty of every number, and an error for each photograph - [#3](https://github.com/katalystnord/OpenCorr/issues/3)
 - `.cine` high-speed-camera file I/O - [#4](https://github.com/katalystnord/OpenCorr/issues/4)
 - Gradient-free (Nelder-Mead simplex) matching - [#5](https://github.com/katalystnord/OpenCorr/issues/5)
 - Phase-correlation initializer - [#6](https://github.com/katalystnord/OpenCorr/issues/6)

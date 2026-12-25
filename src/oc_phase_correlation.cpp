@@ -20,6 +20,7 @@
 
 #include <cmath>
 
+#include "oc_fourier.h"
 #include "oc_phase_correlation.h"
 
 namespace opencorr
@@ -34,27 +35,13 @@ namespace opencorr
 			throw std::string("PhaseCorrelation2D::PhaseCorrelation2D(): width and height must both be > 1");
 		}
 
-		int size = width * height;
-		buf_a = (fftwf_complex*)fftwf_malloc(sizeof(fftwf_complex) * size);
-		buf_b = (fftwf_complex*)fftwf_malloc(sizeof(fftwf_complex) * size);
-		buf_result = (fftwf_complex*)fftwf_malloc(sizeof(fftwf_complex) * size);
-
-		//in-place 2D complex-to-complex transforms; FFTW does the row+column pass
-		//internally in one call rather than DICe's manual separable row-then-column loop
-		plan_forward_a = fftwf_plan_dft_2d(height, width, buf_a, buf_a, FFTW_FORWARD, FFTW_ESTIMATE);
-		plan_forward_b = fftwf_plan_dft_2d(height, width, buf_b, buf_b, FFTW_FORWARD, FFTW_ESTIMATE);
-		plan_inverse = fftwf_plan_dft_2d(height, width, buf_result, buf_result, FFTW_BACKWARD, FFTW_ESTIMATE);
+		const size_t size = (size_t)width * height;
+		buf_a.resize(size);
+		buf_b.resize(size);
+		buf_result.resize(size);
 	}
 
-	PhaseCorrelation2D::~PhaseCorrelation2D()
-	{
-		fftwf_destroy_plan(plan_forward_a);
-		fftwf_destroy_plan(plan_forward_b);
-		fftwf_destroy_plan(plan_inverse);
-		fftwf_free(buf_a);
-		fftwf_free(buf_b);
-		fftwf_free(buf_result);
-	}
+	PhaseCorrelation2D::~PhaseCorrelation2D() {}
 
 	bool PhaseCorrelation2D::getHammingWindow() const
 	{
@@ -66,11 +53,15 @@ namespace opencorr
 		hamming_window = apply_hamming_window;
 	}
 
-	void PhaseCorrelation2D::fillWindowed(Image2D& image, fftwf_complex* buf)
+	void PhaseCorrelation2D::fillWindowed(Image2D& image, std::vector<std::complex<float>>& buf)
 	{
 		//avoid M_PI: MSVC's <cmath> only defines it when _USE_MATH_DEFINES is set
 		//before the include, which nothing in this build sets (same fix as oc_uncertainty.cpp)
 		static const float two_pi = 2.f * (float)std::acos(-1.0);
+
+		//about the mean, or the window itself is the pattern both images share, and two that
+		//hold nothing at all agree on no movement with full confidence
+		const float mean = (float)image.eg_mat.cast<double>().mean();
 
 		for (int y = 0; y < height; y++)
 		{
@@ -78,8 +69,7 @@ namespace opencorr
 			for (int x = 0; x < width; x++)
 			{
 				float wx = hamming_window ? (0.54f - 0.46f * std::cos(two_pi * x / (width - 1))) : 1.f;
-				buf[y * width + x][0] = image.eg_mat(y, x) * wx * wy;
-				buf[y * width + x][1] = 0.f;
+				buf[y * width + x] = (image.eg_mat(y, x) - mean) * wx * wy;
 			}
 		}
 	}
@@ -94,8 +84,9 @@ namespace opencorr
 		fillWindowed(ref_img, buf_a);
 		fillWindowed(tar_img, buf_b);
 
-		fftwf_execute(plan_forward_a);
-		fftwf_execute(plan_forward_b);
+		//in place, rows and columns in one call rather than DICe's separate loops
+		fourierInPlace({ height, width }, buf_a.data(), true);
+		fourierInPlace({ height, width }, buf_b.data(), true);
 
 		//cross-power spectrum, normalized by its own magnitude -- this normalization is
 		//what turns plain cross-correlation into phase correlation: it whitens the
@@ -106,23 +97,16 @@ namespace opencorr
 		for (int i = 0; i < size; i++)
 		{
 			//cross = A * conj(B)
-			float cross_r = buf_a[i][0] * buf_b[i][0] + buf_a[i][1] * buf_b[i][1];
-			float cross_i = buf_a[i][1] * buf_b[i][0] - buf_a[i][0] * buf_b[i][1];
+			const std::complex<float> a = buf_a[i];
+			const std::complex<float> b = buf_b[i];
+			float cross_r = a.real() * b.real() + a.imag() * b.imag();
+			float cross_i = a.imag() * b.real() - a.real() * b.imag();
 			float mag = std::sqrt(cross_r * cross_r + cross_i * cross_i);
-			if (mag > 1e-10f)
-			{
-				buf_result[i][0] = cross_r / mag;
-				buf_result[i][1] = cross_i / mag;
-			}
-			else
-			{
-				buf_result[i][0] = 0.f;
-				buf_result[i][1] = 0.f;
-			}
+			buf_result[i] = mag > 1e-10f ? std::complex<float>(cross_r / mag, cross_i / mag) : std::complex<float>();
 		}
 
-		fftwf_execute(plan_inverse);
-		//FFTW's inverse transform is unnormalized (a forward+inverse round trip scales
+		fourierInPlace({ height, width }, buf_result.data(), false);
+		//the inverse transform is unnormalized (a forward+inverse round trip scales
 		//values by width*height); normalize so the returned peak magnitude is a stable,
 		//comparable confidence score independent of image size
 		float norm = 1.f / (float)size;
@@ -136,7 +120,7 @@ namespace opencorr
 		{
 			for (int x = 0; x < width; x++)
 			{
-				float val = std::fabs(buf_result[y * width + x][0]) * norm;
+				float val = std::fabs(buf_result[y * width + x].real()) * norm;
 				if (val > max_real)
 				{
 					max_real = val;

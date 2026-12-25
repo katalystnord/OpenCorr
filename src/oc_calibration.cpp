@@ -263,4 +263,18 @@ namespace opencorr
 		return undistorted_coordinate;
 	}
 
+	Eigen::Matrix3f fundamentalMatrix(const Calibration& view1_cam, const Calibration& view2_cam)
+	{
+		const Eigen::Vector3f& t = view2_cam.translation_vector;
+		Eigen::Matrix3f cross;
+		cross << 0, -t(2), t(1),
+			t(2), 0, -t(0),
+			-t(1), t(0), 0;
+
+		const Eigen::Matrix3f right_invK_t = view2_cam.intrinsic_matrix.inverse().transpose();
+		const Eigen::Matrix3f essential = cross * view2_cam.rotation_matrix;
+		const Eigen::Matrix3f left_invK = view1_cam.intrinsic_matrix.inverse();
+		return right_invK_t * essential * left_invK;
+	}
+
 }//namespace opencorr

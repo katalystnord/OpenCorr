@@ -323,6 +323,22 @@ namespace opencorr
 		}
 	}
 
+	void SessionAlignment2D::setMatches(const std::vector<Point2D>& reference, const std::vector<Point2D>& target)
+	{
+		if (reference.size() != target.size())
+		{
+			throw std::string("SessionAlignment2D::setMatches: as many points in the target as in the reference");
+		}
+		given_reference = reference;
+		given_target = target;
+	}
+
+	void SessionAlignment2D::clearMatches()
+	{
+		given_reference.clear();
+		given_target.clear();
+	}
+
 	AlignmentResult SessionAlignment2D::compute()
 	{
 		AlignmentResult result;
@@ -330,26 +346,34 @@ namespace opencorr
 		result.status = AlignmentStatus::too_few_matches;
 		if (ref_img->cv_mat.empty() || tar_img->cv_mat.empty()) return result;
 
-		//1. SIFT matches on the ground
+		//1. matches on the ground: those given, or SIFT's
+		const bool given = !given_reference.empty();
 		SIFT2D sift;
-		sift.setImages(*ref_img, *tar_img);
-		sift.prepare();
-		sift.compute();
+		if (!given)
+		{
+			sift.setImages(*ref_img, *tar_img);
+			sift.prepare();
+			sift.compute();
+		}
+		const std::vector<Point2D>& matched_ref = given ? given_reference : sift.ref_matched_kp;
+		const std::vector<Point2D>& matched_tar = given ? given_target : sift.tar_matched_kp;
 
 		std::vector<cv::Point2f> from, to;
-		for (size_t i = 0; i < sift.ref_matched_kp.size(); i++)
+		for (size_t i = 0; i < matched_ref.size(); i++)
 		{
-			const Point2D& r = sift.ref_matched_kp[i];
+			const Point2D& r = matched_ref[i];
 			if (ground && !ground->contains((int)std::lround(r.x), (int)std::lround(r.y))) continue;
 			from.emplace_back(r.x, r.y);
-			to.emplace_back(sift.tar_matched_kp[i].x, sift.tar_matched_kp[i].y);
+			to.emplace_back(matched_tar[i].x, matched_tar[i].y);
 		}
+		//a marker's corner is read to within a pixel or so, a SIFT point much closer
+		const double agree = given ? 3.0 : 1.0;
 		result.matches = (int)from.size();
 		if (result.matches < std::max(min_matches, 2)) return result;
 
 		//2. RANSAC similarity
 		cv::Mat inliers;
-		const cv::Mat h = cv::estimateAffinePartial2D(from, to, inliers, cv::RANSAC, 1.0);
+		const cv::Mat h = cv::estimateAffinePartial2D(from, to, inliers, cv::RANSAC, agree);
 		if (h.empty()) return result;
 		result.inliers = cv::countNonZero(inliers);
 		if (result.inliers < std::max(min_matches, 2)) return result;
@@ -366,7 +390,7 @@ namespace opencorr
 		Homography2D coarse_h = Homography2D::from(coarse);
 		if (perspective)
 		{
-			const cv::Mat hh = cv::findHomography(from, to, cv::RANSAC, 1.0);
+			const cv::Mat hh = cv::findHomography(from, to, cv::RANSAC, agree);
 			if (!hh.empty())
 				for (int i = 0; i < 9; i++) coarse_h.h[i] = hh.at<double>(i / 3, i % 3) / hh.at<double>(2, 2);
 		}
@@ -425,17 +449,19 @@ namespace opencorr
 		if (ground) on_ground = std::make_unique<ValidPixelMask2D>(*ground, ref_img->width, ref_img->height, 0);
 
 		std::vector<POI2D> queue;
+		auto attempt = [&](int x, int y) {
+			if (on_ground && on_ground->validCount(x, y, r, r) < side * side) return;
+			POI2D poi(x, y);
+			if (perspective) coarse_h.seed(poi);
+			else coarse.seed(poi);
+			if (fitsBoth(poi)) queue.push_back(poi);
+		};
 		for (int y = r + 1; y < ref_img->height - r - 1; y += grid_step)
 			for (int x = r + 1; x < ref_img->width - r - 1; x += grid_step)
-			{
-				if (on_ground && on_ground->validCount(x, y, r, r) < side * side) continue;
-				POI2D poi(x, y);
-				if (perspective) coarse_h.seed(poi);
-				else coarse.seed(poi);
-				const Point2D t(x + poi.deformation.u, y + poi.deformation.v);
-				if (t.x < r + 1 || t.y < r + 1 || t.x > tar_img->width - r - 2 || t.y > tar_img->height - r - 2) continue;
-				queue.push_back(poi);
-			}
+				attempt(x, y);
+		//what was given is a mark, and the grid may pass it by
+		if (given)
+			for (const cv::Point2f& p : from) attempt((int)std::lround(p.x), (int)std::lround(p.y));
 		result.refined_points = (int)queue.size();
 
 		result.status = AlignmentStatus::too_few_ground_points;
@@ -445,8 +471,9 @@ namespace opencorr
 		//first-order subset finds its centre a little off where the warp curves, in a
 		//pattern that varies over the picture and so moves the fit: 0.021 px worst on the
 		//smoke test's 5 % tilt, against 0.003 px at the subsets themselves. A second-order
-		//subset follows the curvature, so the perspective refinement uses one.
-		if (perspective)
+		//subset follows the curvature, so the perspective refinement uses one. Not on given
+		//points: a printed mark is a few straight edges, too little to hold twelve unknowns.
+		if (perspective && !given)
 		{
 			ICGN2D2 icgn2(r, r, 0.001f, 20, thread_number);
 			icgn2.setImages(*ref_img, *tar_img);
@@ -512,11 +539,11 @@ namespace opencorr
 			result.projective = projective;
 			result.projective_rms = account(projective, keep_h, perspective, used_h);
 		}
-		if (similar) result.transform = fine;
 
 		result.perspective = perspective;
 		result.refined_used = perspective ? used_h : used;
 		if (result.refined_used < min_refined) return result;
+		if (similar) result.transform = fine; //not before: a refused alignment holds no camera move
 		result.residual_rms = perspective ? result.projective_rms : rms;
 		result.status = AlignmentStatus::ok;
 		return result;

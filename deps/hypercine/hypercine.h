@@ -483,6 +483,8 @@ private:
   BitmapHeader bitmap_header_;
   /// pointer to the array with the offsets to each image
   std::vector<int64_t> image_offsets_;
+  /// true if the rows are stored first row first (a negative height in the header)
+  bool top_down_ = false;
   /// the name of the cine file
   std::string file_name_;
   /// buffer for storing date read from cine file in contiguous block (all frames, all windows together)

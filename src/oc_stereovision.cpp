@@ -12,6 +12,7 @@
  * More information about OpenCorr can be found at https://www.opencorr.org/
  */
 
+#include <limits>
 #include <omp.h>
  
 #include "oc_stereovision.h"
@@ -35,22 +36,7 @@ namespace opencorr
 
 	void Stereovision::updateFundementalMatrix()
 	{
-		//creat transposed inverse intrinsic matrix of right camera
-		Eigen::Matrix3f right_invK_t = view2_cam->intrinsic_matrix.inverse().transpose();
-
-		//create an anti-symmetric matrix of translation vector of right camera
-		Eigen::Matrix3f right_t_antisymmetric;
-		right_t_antisymmetric << 0, -view2_cam->translation_vector(2), view2_cam->translation_vector(1),
-			view2_cam->translation_vector(2), 0, -view2_cam->translation_vector(0),
-			-view2_cam->translation_vector(1), view2_cam->translation_vector(0), 0;
-
-		//create essential matrix of right camera
-		Eigen::Matrix3f right_E = right_t_antisymmetric * view2_cam->rotation_matrix;
-
-		//creat inversed intrinsic matrix of left camera
-		Eigen::Matrix3f left_K = view1_cam->intrinsic_matrix.inverse();
-
-		fundamental_matrix = right_invK_t * right_E * left_K;
+		fundamental_matrix = fundamentalMatrix(*view1_cam, *view2_cam);
 	}
 
 	void Stereovision::prepare() {
@@ -71,8 +57,9 @@ namespace opencorr
 	{
 		if (std::isnan(view1_2d_point.x) || std::isnan(view1_2d_point.y) || std::isnan(view2_2d_point.x) || std::isnan(view2_2d_point.y))
 		{
-			Point3D zero_pt;
-			return zero_pt;
+			//not the origin, which is a place: the camera's own
+			const float nowhere = std::numeric_limits<float>::quiet_NaN();
+			return Point3D(nowhere, nowhere, nowhere);
 		}
 		else
 		{

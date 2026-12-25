@@ -42,7 +42,4 @@ find_package(OpenMP REQUIRED)
 
 
 target_link_libraries( sift_dic ${OpenCV_LIBS} )
-target_link_libraries(sift_dic fftw3)
-target_link_libraries(sift_dic fftw3f)
-target_link_libraries(sift_dic fftw3l)
 target_link_libraries(sift_dic OpenMP::OpenMP_CXX)

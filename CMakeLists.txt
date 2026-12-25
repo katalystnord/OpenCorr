@@ -8,7 +8,10 @@ find_package(OpenCV REQUIRED)
 find_package(OpenMP REQUIRED)
 find_package(Eigen3 REQUIRED)
 
-file(GLOB OPENCORR_SOURCES "src/*.cpp")
+# CONFIGURE_DEPENDS: a build made before a file was added looks again, instead of
+# failing to link without it.
+file(GLOB OPENCORR_SOURCES CONFIGURE_DEPENDS "src/*.cpp")
+
 # Coverage instrumentation, for tools/coverage.sh.
 #
 # ⚑ This block must stay ABOVE add_library() below. add_compile_options() only
@@ -80,6 +83,11 @@ target_include_directories(opencorr PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/deps/nanoflann
 )
 
+# PRIVATE: only oc_fourier.cpp includes it, and its programs need not have it.
+target_include_directories(opencorr PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/deps/pocketfft
+)
+
 # PUBLIC, not PRIVATE: oc_cine.h only forward-declares hypercine::HyperCine so
 # normal consumers never need this, but a downstream consumer (SurView) reaching
 # for cine metadata Cine2D's minimal API doesn't expose (frame rate, trigger time,
@@ -99,9 +107,6 @@ target_link_libraries(opencorr PUBLIC
     ${OpenCV_LIBS}
     Eigen3::Eigen
     OpenMP::OpenMP_CXX
-    fftw3
-    fftw3f
-    fftw3l
 )
 
 # The CPU side of the WebGPU prototype's comparison; see webgpu/README.md.

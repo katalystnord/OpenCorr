@@ -32,6 +32,11 @@ namespace opencorr
 	void Gradient2D4::setImage(Image2D& image)
 	{
 		grad_img = &image;
+
+		//they are the last image's; getGradientXY() starts from gradient_x if there is one
+		gradient_x.resize(0, 0);
+		gradient_y.resize(0, 0);
+		gradient_xy.resize(0, 0);
 	}
 
 	void Gradient2D4::getGradientX()

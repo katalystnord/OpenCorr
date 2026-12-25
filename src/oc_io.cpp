@@ -12,9 +12,13 @@
  * More information about OpenCorr can be found at https://www.opencorr.org/
  */
 
+#include <algorithm>
 #include <fstream>
+#include <functional>
 #include <iomanip>
 #include <limits>
+#include <locale>
+#include <sstream>
 
 #include "oc_io.h"
 
@@ -22,38 +26,89 @@ namespace opencorr
 {
 	namespace
 	{
-		//splits a CSV data line into floats, skipping blank fields -- shared by every
-		//load*() function below (loadPoint2D/3D, loadTable2D/3D, loadDeformationTable2D,
-		//loadTable2DS), previously six separate copies of the same tokenizing loop, one
-		//of which (loadPoint3D's own hand-rolled 3-field version) hadn't received the
-		//same npos-wraparound fix already applied to loadPoint2D: a missing delimiter on
-		//its second field fed a huge position2-position1 length into substr() (relying on
-		//substr() to clamp it, rather than failing cleanly). Using this shared, already-
-		//robust version everywhere closes that gap too, not just the duplication itself.
-		std::vector<float> tokenizeCsvLine(const std::string& data_line, const std::string& delimiter)
+		//Numbers are written and read with a decimal point whatever the language of the
+		//computer. std::stof and a plain stream follow it, and an application that sets it,
+		//as Qt does, made 12.5 into 12 without a word.
+		bool parseNumber(const std::string& text, float& value)
 		{
-			std::vector<float> key_buffer;
-			size_t position1 = 0, position2 = 0;
-			std::string variable;
-
-			do
+			const size_t first = text.find_first_not_of(" \t");
+			if (first == std::string::npos)
 			{
-				position2 = data_line.find(delimiter, position1);
-				if (position2 == std::string::npos)
-				{
-					position2 = data_line.length();
-				}
+				return false;
+			}
+			const std::string trimmed = text.substr(first, text.find_last_not_of(" \t") - first + 1);
 
-				variable = data_line.substr(position1, position2 - position1);
-				if (!variable.empty())
-				{
-					key_buffer.push_back(std::stof(variable));
-				}
+			//streams write these and do not read them
+			std::string word;
+			for (char letter : trimmed)
+			{
+				word += (char)(letter >= 'A' && letter <= 'Z' ? letter + 32 : letter);
+			}
+			const bool negative = word[0] == '-';
+			if (negative)
+			{
+				word.erase(0, 1);
+			}
+			if (word == "nan" || word == "nan(ind)" || word == "inf" || word == "infinity")
+			{
+				value = word[0] == 'n' ? std::numeric_limits<float>::quiet_NaN() : std::numeric_limits<float>::infinity();
+				value = negative ? -value : value;
+				return true;
+			}
 
+			std::istringstream in(trimmed);
+			in.imbue(std::locale::classic());
+			double number = 0.0; //a float that underflows is a small number, not an error
+			in >> number;
+			value = (float)number;
+			return !in.fail() && in.peek() == std::istringstream::traits_type::eof();
+		}
+
+		//splits a CSV data line into floats -- shared by every load*() function below. A line
+		//in which a field is blank or no number comes back empty, which every one of them
+		//skips and reports: leaving the field out, as this did, moved each one after it
+		//into its neighbor's place. A delimiter at the end of the line is not a field, nor
+		//is the line end of a file from Windows.
+		std::vector<float> tokenizeCsvLine(std::string data_line, const std::string& delimiter)
+		{
+			while (!data_line.empty() && (data_line.back() == '\r' || data_line.back() == ' '))
+			{
+				data_line.pop_back();
+			}
+
+			std::vector<float> key_buffer;
+			size_t position1 = 0;
+			while (position1 < data_line.length())
+			{
+				const size_t position2 = std::min(data_line.find(delimiter, position1), data_line.length());
+				float value = 0.f;
+				if (!parseNumber(data_line.substr(position1, position2 - position1), value))
+				{
+					return std::vector<float>();
+				}
+				key_buffer.push_back(value);
 				position1 = position2 + delimiter.length();
-			} while (position2 < data_line.length() && position1 < data_line.length());
-
+			}
 			return key_buffer;
+		}
+
+		void putOnMap(Eigen::MatrixXf& map, float x, float y, float value)
+		{
+			if (x >= 0 && y >= 0 && x < map.cols() && y < map.rows())
+			{
+				map((int)y, (int)x) = value;
+			}
+		}
+
+		//how many points a map has no place for, which is said rather than left to be missed
+		template <typename Poi>
+		void reportLeftOut(const std::vector<Poi>& queue, const std::function<bool(const Poi&)>& on_map)
+		{
+			const auto left_out = std::count_if(queue.begin(), queue.end(), [&](const Poi& poi) { return !on_map(poi); });
+			if (left_out > 0)
+			{
+				std::cerr << left_out << " of " << queue.size() << " points lie outside the map and are left out" << std::endl;
+			}
 		}
 	}
 
@@ -139,6 +194,7 @@ namespace opencorr
 	void IO2D::savePoint2D(std::vector<Point2D> point_queue, std::string file_path)
 	{
 		std::ofstream file_out(file_path);
+		file_out.imbue(std::locale::classic());
 		file_out.setf(std::ios::fixed);
 		file_out << std::setprecision(4);
 
@@ -203,8 +259,14 @@ namespace opencorr
 				return false;
 			}
 
-			cam1_value = std::stof(cam1_str);
-			cam2_value = std::stof(cam2_str);
+			//a delimiter or a Windows line end may follow the last value
+			cam2_str = cam2_str.substr(0, cam2_str.find(delimiter));
+			cam2_str.erase(cam2_str.find_last_not_of("\r ") + 1);
+			if (!parseNumber(cam1_str, cam1_value) || !parseNumber(cam2_str, cam2_value))
+			{
+				std::cerr << "failed to read parameter at line: " << line_number << std::endl;
+				return false;
+			}
 			return true;
 		};
 
@@ -327,6 +389,7 @@ namespace opencorr
 	void IO2D::saveTable2D(std::vector<POI2D>& poi_queue)
 	{
 		std::ofstream file_out(file_path);
+		file_out.imbue(std::locale::classic());
 		file_out.setf(std::ios::fixed);
 		file_out << std::setprecision(8);
 
@@ -386,6 +449,7 @@ namespace opencorr
 	void IO2D::saveDeformationTable2D(std::vector<POI2D>& poi_queue)
 	{
 		std::ofstream file_out(file_path);
+		file_out.imbue(std::locale::classic());
 		file_out.setf(std::ios::fixed);
 		file_out << std::setprecision(8);
 
@@ -487,85 +551,86 @@ namespace opencorr
 		int height = getHeight();
 		int width = getWidth();
 		Eigen::MatrixXf output_map = Eigen::MatrixXf::Zero(height, width);
+		reportLeftOut<POI2D>(poi_queue, [&](const POI2D& poi) { return poi.x >= 0 && poi.y >= 0 && poi.x < width && poi.y < height; });
 
 		switch (variable)
 		{
 		case u:
 			for (int i = 0; i < poi_queue.size(); i++)
 			{
-				output_map((int)poi_queue[i].y, (int)poi_queue[i].x) = poi_queue[i].deformation.u;
+				putOnMap(output_map, poi_queue[i].x, poi_queue[i].y, poi_queue[i].deformation.u);
 			}
 			break;
 		case v:
 			for (int i = 0; i < poi_queue.size(); i++)
 			{
-				output_map((int)poi_queue[i].y, (int)poi_queue[i].x) = poi_queue[i].deformation.v;
+				putOnMap(output_map, poi_queue[i].x, poi_queue[i].y, poi_queue[i].deformation.v);
 			}
 			break;
 		case zncc: //ZNCC value
 			for (int i = 0; i < poi_queue.size(); i++)
 			{
-				output_map((int)poi_queue[i].y, (int)poi_queue[i].x) = poi_queue[i].result.zncc;
+				putOnMap(output_map, poi_queue[i].x, poi_queue[i].y, poi_queue[i].result.zncc);
 			}
 			break;
 		case deformation_increment: //final ||delta_p||
 			for (int i = 0; i < poi_queue.size(); i++)
 			{
-				output_map((int)poi_queue[i].y, (int)poi_queue[i].x) = poi_queue[i].result.convergence;
+				putOnMap(output_map, poi_queue[i].x, poi_queue[i].y, poi_queue[i].result.convergence);
 			}
 			break;
 		case iteration_step: //iteration steps
 			for (int i = 0; i < poi_queue.size(); i++)
 			{
-				output_map((int)poi_queue[i].y, (int)poi_queue[i].x) = poi_queue[i].result.iteration;
+				putOnMap(output_map, poi_queue[i].x, poi_queue[i].y, poi_queue[i].result.iteration);
 			}
 			break;
 		case feature_nearby: //number of neighbor features
 			for (int i = 0; i < poi_queue.size(); i++)
 			{
-				output_map((int)poi_queue[i].y, (int)poi_queue[i].x) = poi_queue[i].result.feature;
+				putOnMap(output_map, poi_queue[i].x, poi_queue[i].y, poi_queue[i].result.feature);
 			}
 			break;
 		case e_xx: //strain exx
 			for (int i = 0; i < poi_queue.size(); i++)
 			{
-				output_map((int)poi_queue[i].y, (int)poi_queue[i].x) = poi_queue[i].strain.exx;
+				putOnMap(output_map, poi_queue[i].x, poi_queue[i].y, poi_queue[i].strain.exx);
 			}
 			break;
 		case e_yy: //strain eyy
 			for (int i = 0; i < poi_queue.size(); i++)
 			{
-				output_map((int)poi_queue[i].y, (int)poi_queue[i].x) = poi_queue[i].strain.eyy;
+				putOnMap(output_map, poi_queue[i].x, poi_queue[i].y, poi_queue[i].strain.eyy);
 			}
 			break;
 		case e_xy: //strain exy
 			for (int i = 0; i < poi_queue.size(); i++)
 			{
-				output_map((int)poi_queue[i].y, (int)poi_queue[i].x) = poi_queue[i].strain.exy;
+				putOnMap(output_map, poi_queue[i].x, poi_queue[i].y, poi_queue[i].strain.exy);
 			}
 			break;
 		case u_x: //displacement gradient du/dx
 			for (int i = 0; i < poi_queue.size(); i++)
 			{
-				output_map((int)poi_queue[i].y, (int)poi_queue[i].x) = poi_queue[i].deformation.ux;
+				putOnMap(output_map, poi_queue[i].x, poi_queue[i].y, poi_queue[i].deformation.ux);
 			}
 			break;
 		case u_y: //displacement gradient du/dy
 			for (int i = 0; i < poi_queue.size(); i++)
 			{
-				output_map((int)poi_queue[i].y, (int)poi_queue[i].x) = poi_queue[i].deformation.uy;
+				putOnMap(output_map, poi_queue[i].x, poi_queue[i].y, poi_queue[i].deformation.uy);
 			}
 			break;
 		case v_x: //displacement gradient dv/dx
 			for (int i = 0; i < poi_queue.size(); i++)
 			{
-				output_map((int)poi_queue[i].y, (int)poi_queue[i].x) = poi_queue[i].deformation.vx;
+				putOnMap(output_map, poi_queue[i].x, poi_queue[i].y, poi_queue[i].deformation.vx);
 			}
 			break;
 		case v_y: //displacement gradient dv/dy
 			for (int i = 0; i < poi_queue.size(); i++)
 			{
-				output_map((int)poi_queue[i].y, (int)poi_queue[i].x) = poi_queue[i].deformation.vy;
+				putOnMap(output_map, poi_queue[i].x, poi_queue[i].y, poi_queue[i].deformation.vy);
 			}
 			break;
 		default:
@@ -585,11 +650,12 @@ namespace opencorr
 		{
 			if (poi_queue[i].result.zncc < 0.f)
 			{
-				output_map((int)poi_queue[i].y, (int)poi_queue[i].x) = std::numeric_limits<float>::quiet_NaN();
+				putOnMap(output_map, poi_queue[i].x, poi_queue[i].y, std::numeric_limits<float>::quiet_NaN());
 			}
 		}
 
 		std::ofstream file_out(file_path);
+		file_out.imbue(std::locale::classic());
 		file_out.setf(std::ios::fixed);
 		file_out << std::setprecision(8);
 		if (file_out.is_open())
@@ -683,6 +749,7 @@ namespace opencorr
 	void IO2D::saveTable2DS(std::vector<POI2DS>& poi_queue)
 	{
 		std::ofstream file_out(file_path);
+		file_out.imbue(std::locale::classic());
 		file_out.setf(std::ios::fixed);
 		file_out << std::setprecision(8);
 
@@ -768,79 +835,80 @@ namespace opencorr
 		int height = getHeight();
 		int width = getWidth();
 		Eigen::MatrixXf output_map = Eigen::MatrixXf::Zero(height, width);
+		reportLeftOut<POI2DS>(poi_queue, [&](const POI2DS& poi) { return poi.x >= 0 && poi.y >= 0 && poi.x < width && poi.y < height; });
 
 		switch (variable)
 		{
 		case u:
 			for (int i = 0; i < poi_queue.size(); i++)
 			{
-				output_map((int)poi_queue[i].y, (int)poi_queue[i].x) = poi_queue[i].deformation.u;
+				putOnMap(output_map, poi_queue[i].x, poi_queue[i].y, poi_queue[i].deformation.u);
 			}
 			break;
 		case v:
 			for (int i = 0; i < poi_queue.size(); i++)
 			{
-				output_map((int)poi_queue[i].y, (int)poi_queue[i].x) = poi_queue[i].deformation.v;
+				putOnMap(output_map, poi_queue[i].x, poi_queue[i].y, poi_queue[i].deformation.v);
 			}
 			break;
 		case w:
 			for (int i = 0; i < poi_queue.size(); i++)
 			{
-				output_map((int)poi_queue[i].y, (int)poi_queue[i].x) = poi_queue[i].deformation.w;
+				putOnMap(output_map, poi_queue[i].x, poi_queue[i].y, poi_queue[i].deformation.w);
 			}
 			break;
 		case zncc_r1r2: //ZNCC value in matching between the two reference images
 			for (int i = 0; i < poi_queue.size(); i++)
 			{
-				output_map((int)poi_queue[i].y, (int)poi_queue[i].x) = poi_queue[i].result.r1r2_zncc;
+				putOnMap(output_map, poi_queue[i].x, poi_queue[i].y, poi_queue[i].result.r1r2_zncc);
 			}
 			break;
 		case zncc: //ZNCC value in matching between the reference image and the target image from same view
 			for (int i = 0; i < poi_queue.size(); i++)
 			{
-				output_map((int)poi_queue[i].y, (int)poi_queue[i].x) = poi_queue[i].result.r1t1_zncc;
+				putOnMap(output_map, poi_queue[i].x, poi_queue[i].y, poi_queue[i].result.r1t1_zncc);
 			}
 			break;
 		case zncc_r1t2: //ZNCC value in matching between the reference image and the target image from different views
 			for (int i = 0; i < poi_queue.size(); i++)
 			{
-				output_map((int)poi_queue[i].y, (int)poi_queue[i].x) = poi_queue[i].result.r1t2_zncc;
+				putOnMap(output_map, poi_queue[i].x, poi_queue[i].y, poi_queue[i].result.r1t2_zncc);
 			}
 			break;
 		case e_xx: //strain exx
 			for (int i = 0; i < poi_queue.size(); i++)
 			{
-				output_map((int)poi_queue[i].y, (int)poi_queue[i].x) = poi_queue[i].strain.exx;
+				putOnMap(output_map, poi_queue[i].x, poi_queue[i].y, poi_queue[i].strain.exx);
 			}
 			break;
 		case e_yy: //strain eyy
 			for (int i = 0; i < poi_queue.size(); i++)
 			{
-				output_map((int)poi_queue[i].y, (int)poi_queue[i].x) = poi_queue[i].strain.eyy;
+				putOnMap(output_map, poi_queue[i].x, poi_queue[i].y, poi_queue[i].strain.eyy);
 			}
 			break;
 		case e_zz: //strain ezz
 			for (int i = 0; i < poi_queue.size(); i++)
 			{
-				output_map((int)poi_queue[i].y, (int)poi_queue[i].x) = poi_queue[i].strain.ezz;
+				putOnMap(output_map, poi_queue[i].x, poi_queue[i].y, poi_queue[i].strain.ezz);
 			}
 			break;
 		case e_xy: //strain exy
 			for (int i = 0; i < poi_queue.size(); i++)
 			{
-				output_map((int)poi_queue[i].y, (int)poi_queue[i].x) = poi_queue[i].strain.exy;
+				putOnMap(output_map, poi_queue[i].x, poi_queue[i].y, poi_queue[i].strain.exy);
 			}
 			break;
 		case e_yz: //strain eyz
 			for (int i = 0; i < poi_queue.size(); i++)
 			{
-				output_map((int)poi_queue[i].y, (int)poi_queue[i].x) = poi_queue[i].strain.eyz;
+				putOnMap(output_map, poi_queue[i].x, poi_queue[i].y, poi_queue[i].strain.eyz);
 			}
 			break;
 		case e_zx: //strain ezx
 			for (int i = 0; i < poi_queue.size(); i++)
 			{
-				output_map((int)poi_queue[i].y, (int)poi_queue[i].x) = poi_queue[i].strain.ezx;
+				putOnMap(output_map, poi_queue[i].x, poi_queue[i].y, poi_queue[i].strain.ezx);
 			}
 			break;
 		default:
@@ -855,11 +923,12 @@ namespace opencorr
 		{
 			if (poi_queue[i].result.r1r2_zncc < 0.f || poi_queue[i].result.r1t1_zncc < 0.f || poi_queue[i].result.r1t2_zncc < 0.f)
 			{
-				output_map((int)poi_queue[i].y, (int)poi_queue[i].x) = std::numeric_limits<float>::quiet_NaN();
+				putOnMap(output_map, poi_queue[i].x, poi_queue[i].y, std::numeric_limits<float>::quiet_NaN());
 			}
 		}
 
 		std::ofstream file_out(file_path);
+		file_out.imbue(std::locale::classic());
 		file_out.setf(std::ios::fixed);
 		file_out << std::setprecision(8);
 
@@ -971,6 +1040,7 @@ namespace opencorr
 	void IO3D::savePoint3D(std::vector<Point3D> poi_queue, std::string file_path)
 	{
 		std::ofstream file_out(file_path);
+		file_out.imbue(std::locale::classic());
 		file_out.setf(std::ios::fixed);
 		file_out << std::setprecision(4);
 
@@ -1071,6 +1141,7 @@ namespace opencorr
 	void IO3D::saveTable3D(std::vector<POI3D>& poi_queue)
 	{
 		std::ofstream file_out(file_path);
+		file_out.imbue(std::locale::classic());
 		file_out.setf(std::ios::fixed);
 		file_out << std::setprecision(8);
 
@@ -1158,140 +1229,152 @@ namespace opencorr
 	void IO3D::saveMap3D(std::vector<POI3D>& poi_queue, OutputVariable variable)
 	{
 		int queue_length = (int)poi_queue.size();
+		auto on_map = [&](const POI3D& poi)
+		{
+			return poi.x >= 0 && poi.y >= 0 && poi.z >= 0 && poi.x < getDimX() && poi.y < getDimY() && poi.z < getDimZ();
+		};
+		reportLeftOut<POI3D>(poi_queue, on_map);
 		float*** output_map = new3D(getDimZ(), getDimY(), getDimX());
+		auto put = [&](const POI3D& poi, float value)
+		{
+			if (on_map(poi))
+			{
+				output_map[(int)poi.z][(int)poi.y][(int)poi.x] = value;
+			}
+		};
 
 		switch (variable)
 		{
 		case u:
 			for (int i = 0; i < queue_length; i++)
 			{
-				output_map[(int)poi_queue[i].z][(int)poi_queue[i].y][(int)poi_queue[i].x] = poi_queue[i].deformation.u;
+				put(poi_queue[i], poi_queue[i].deformation.u);
 			}
 			break;
 		case v:
 			for (int i = 0; i < queue_length; i++)
 			{
-				output_map[(int)poi_queue[i].z][(int)poi_queue[i].y][(int)poi_queue[i].x] = poi_queue[i].deformation.v;
+				put(poi_queue[i], poi_queue[i].deformation.v);
 			}
 			break;
 		case w:
 			for (int i = 0; i < queue_length; i++)
 			{
-				output_map[(int)poi_queue[i].z][(int)poi_queue[i].y][(int)poi_queue[i].x] = poi_queue[i].deformation.w;
+				put(poi_queue[i], poi_queue[i].deformation.w);
 			}
 			break;
 		case zncc: //ZNCC value
 			for (int i = 0; i < queue_length; i++)
 			{
-				output_map[(int)poi_queue[i].z][(int)poi_queue[i].y][(int)poi_queue[i].x] = poi_queue[i].result.zncc;
+				put(poi_queue[i], poi_queue[i].result.zncc);
 			}
 			break;
 		case iteration_step: //iteration step
 			for (int i = 0; i < queue_length; i++)
 			{
-				output_map[(int)poi_queue[i].z][(int)poi_queue[i].y][(int)poi_queue[i].x] = poi_queue[i].result.iteration;
+				put(poi_queue[i], poi_queue[i].result.iteration);
 			}
 			break;
 		case deformation_increment: //deformation increment
 			for (int i = 0; i < queue_length; i++)
 			{
-				output_map[(int)poi_queue[i].z][(int)poi_queue[i].y][(int)poi_queue[i].x] = poi_queue[i].result.convergence;
+				put(poi_queue[i], poi_queue[i].result.convergence);
 			}
 			break;
 		case feature_nearby: //features nearby
 			for (int i = 0; i < queue_length; i++)
 			{
-				output_map[(int)poi_queue[i].z][(int)poi_queue[i].y][(int)poi_queue[i].x] = poi_queue[i].result.feature;
+				put(poi_queue[i], poi_queue[i].result.feature);
 			}
 			break;
 		case e_xx: //strain exx
 			for (int i = 0; i < queue_length; i++)
 			{
-				output_map[(int)poi_queue[i].z][(int)poi_queue[i].y][(int)poi_queue[i].x] = poi_queue[i].strain.exx;
+				put(poi_queue[i], poi_queue[i].strain.exx);
 			}
 			break;
 		case e_yy: //strain eyy
 			for (int i = 0; i < queue_length; i++)
 			{
-				output_map[(int)poi_queue[i].z][(int)poi_queue[i].y][(int)poi_queue[i].x] = poi_queue[i].strain.eyy;
+				put(poi_queue[i], poi_queue[i].strain.eyy);
 			}
 			break;
 		case e_zz: //strain ezz
 			for (int i = 0; i < queue_length; i++)
 			{
-				output_map[(int)poi_queue[i].z][(int)poi_queue[i].y][(int)poi_queue[i].x] = poi_queue[i].strain.ezz;
+				put(poi_queue[i], poi_queue[i].strain.ezz);
 			}
 			break;
 		case e_xy: //strain exy
 			for (int i = 0; i < queue_length; i++)
 			{
-				output_map[(int)poi_queue[i].z][(int)poi_queue[i].y][(int)poi_queue[i].x] = poi_queue[i].strain.exy;
+				put(poi_queue[i], poi_queue[i].strain.exy);
 			}
 			break;
 		case e_yz: //strain eyz
 			for (int i = 0; i < queue_length; i++)
 			{
-				output_map[(int)poi_queue[i].z][(int)poi_queue[i].y][(int)poi_queue[i].x] = poi_queue[i].strain.eyz;
+				put(poi_queue[i], poi_queue[i].strain.eyz);
 			}
 			break;
 		case e_zx: //strain ezx
 			for (int i = 0; i < queue_length; i++)
 			{
-				output_map[(int)poi_queue[i].z][(int)poi_queue[i].y][(int)poi_queue[i].x] = poi_queue[i].strain.ezx;
+				put(poi_queue[i], poi_queue[i].strain.ezx);
 			}
 			break;
 		case u_x: //displacement gradient du/dx
 			for (int i = 0; i < queue_length; i++)
 			{
-				output_map[(int)poi_queue[i].z][(int)poi_queue[i].y][(int)poi_queue[i].x] = poi_queue[i].deformation.ux;
+				put(poi_queue[i], poi_queue[i].deformation.ux);
 			}
 			break;
 		case u_y: //displacement gradient du/dy
 			for (int i = 0; i < queue_length; i++)
 			{
-				output_map[(int)poi_queue[i].z][(int)poi_queue[i].y][(int)poi_queue[i].x] = poi_queue[i].deformation.uy;
+				put(poi_queue[i], poi_queue[i].deformation.uy);
 			}
 			break;
 		case u_z: //displacement gradient du/dz
 			for (int i = 0; i < queue_length; i++)
 			{
-				output_map[(int)poi_queue[i].z][(int)poi_queue[i].y][(int)poi_queue[i].x] = poi_queue[i].deformation.uz;
+				put(poi_queue[i], poi_queue[i].deformation.uz);
 			}
 			break;
 		case v_x: //displacement gradient dv/dx
 			for (int i = 0; i < queue_length; i++)
 			{
-				output_map[(int)poi_queue[i].z][(int)poi_queue[i].y][(int)poi_queue[i].x] = poi_queue[i].deformation.vx;
+				put(poi_queue[i], poi_queue[i].deformation.vx);
 			}
 			break;
 		case v_y: //displacement gradient dv/dy
 			for (int i = 0; i < queue_length; i++)
 			{
-				output_map[(int)poi_queue[i].z][(int)poi_queue[i].y][(int)poi_queue[i].x] = poi_queue[i].deformation.vy;
+				put(poi_queue[i], poi_queue[i].deformation.vy);
 			}
 			break;
 		case v_z: //displacement gradient dv/dz
 			for (int i = 0; i < queue_length; i++)
 			{
-				output_map[(int)poi_queue[i].z][(int)poi_queue[i].y][(int)poi_queue[i].x] = poi_queue[i].deformation.vz;
+				put(poi_queue[i], poi_queue[i].deformation.vz);
 			}
 			break;
 		case w_x: //displacement gradient dw/dx
 			for (int i = 0; i < queue_length; i++)
 			{
-				output_map[(int)poi_queue[i].z][(int)poi_queue[i].y][(int)poi_queue[i].x] = poi_queue[i].deformation.wx;
+				put(poi_queue[i], poi_queue[i].deformation.wx);
 			}
 			break;
 		case w_y: //displacement gradient dw/dy
 			for (int i = 0; i < queue_length; i++)
 			{
-				output_map[(int)poi_queue[i].z][(int)poi_queue[i].y][(int)poi_queue[i].x] = poi_queue[i].deformation.wy;
+				put(poi_queue[i], poi_queue[i].deformation.wy);
 			}
 			break;
 		case w_z: //displacement gradient dw/dz
 			for (int i = 0; i < queue_length; i++)
 			{
-				output_map[(int)poi_queue[i].z][(int)poi_queue[i].y][(int)poi_queue[i].x] = poi_queue[i].deformation.wz;
+				put(poi_queue[i], poi_queue[i].deformation.wz);
 			}
 			break;
 		default:
@@ -1303,11 +1386,12 @@ namespace opencorr
 		{
 			if (poi_queue[i].result.zncc < 0.f)
 			{
-				output_map[(int)poi_queue[i].z][(int)poi_queue[i].y][(int)poi_queue[i].x] = std::numeric_limits<float>::quiet_NaN();
+				put(poi_queue[i], std::numeric_limits<float>::quiet_NaN());
 			}
 		}
 
 		std::ofstream file_out(file_path);
+		file_out.imbue(std::locale::classic());
 		file_out.setf(std::ios::fixed);
 		file_out << std::setprecision(8);
 

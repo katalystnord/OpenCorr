@@ -8,7 +8,6 @@ OpenCorr面向的是具备一定C++程序开发基础的用户。这套程序开
 
 - Eigen 3.4.0 (eigen.tuxfamily.org)，用于二维矩阵的基本操作；
 - OpenCV 4.10.0 (opencv.org)，用于图像的读写，2D图像特征提取和匹配；
-- FFTW 3.3.5 (fftw.org)，用来快速计算互相关判据；
 - nanoflann 1.7.0 (https://github.com/jlblancoc/nanoflann)，用于快速估计点云中某一点的近邻点。
 
 上述开发库大多在图像处理领域久负盛名，其官网提供非常详尽的指南和下载资源。在Windows 10系统上安装可以归纳为以下几个主要步骤：
@@ -41,12 +40,9 @@ OpenCorr面向的是具备一定C++程序开发基础的用户。这套程序开
 
 将静态库文件（.lib）的文件名列表输入文本框后点击确定。对于Release模式，可以直接复制下面的列表粘贴至文本框。注意在Debug模式下，opencv库相应的文件名（不包括扩展名）以字母d结尾。
 
-libfftw3-3.lib
-libfftw3f-3.lib
-libfftw3l-3.lib
 opencv_world4100.lib
 
-（5）对于OpenCV和FFTW，还需要把动态链接库文件放到合适的目录下，可以放在编译代码产生的可执行程序（.exe文件）目录下，例如图1.1中的x64\Release。这些文件也可以放在操作系统Path参量包含的目录里（可通过Windows 10 设置-->关于-->高级系统设置-->高级-->环境变量-->系统变量-->Path 查看和修改）。
+（5）对于OpenCV，还需要把动态链接库文件放到合适的目录下，可以放在编译代码产生的可执行程序（.exe文件）目录下，例如图1.1中的x64\Release。这些文件也可以放在操作系统Path参量包含的目录里（可通过Windows 10 设置-->关于-->高级系统设置-->高级-->环境变量-->系统变量-->Path 查看和修改）。
 
 （6）如果希望使用多核CPU加速程序运行，还需要在项目属性中开启OpenMP支持，如图1.4所示。点击菜单 项目-->属性-->C/C++-->语言，将OpenMP支持设置为“是”。
 
@@ -62,7 +58,7 @@ opencv_world4100.lib
 
 ## 1.2 macOS中的IDE配置
 
-OpenCorr所需的四个开源程序库（Eigen, OpenCV, FFTW, and nanoflann）可以通过homebrew ([brew.sh](https://brew.sh)) 安装。这是macOS上一个流行的软件包管理器。为了使程序支持OpenMP，还需要安装LLVM（也可以通过homebrew方便地安装）。VS Code可以直接从微软的网站 ([code.visualstudio.com](https://code.visualstudio.com)) 下载安装，注意安装后还需要在VS Code内安装扩展包C/C++ Extension Pack。
+OpenCorr所需的三个开源程序库（Eigen, OpenCV, and nanoflann）可以通过homebrew ([brew.sh](https://brew.sh)) 安装。这是macOS上一个流行的软件包管理器。为了使程序支持OpenMP，还需要安装LLVM（也可以通过homebrew方便地安装）。VS Code可以直接从微软的网站 ([code.visualstudio.com](https://code.visualstudio.com)) 下载安装，注意安装后还需要在VS Code内安装扩展包C/C++ Extension Pack。
 
 假设OpenCorr的代码存放在这个目录下（/Users/(your username)/Workshop/OpenCorr），在VS Code内打开这个目录（Menu->File->Open Folder..）。然后在命令面板（Menu->View->Command Palette）中选择“任务：配置默认生成任务”和“任务：配置默认任务”，这样会在当前目录的子目录（.vscode）下生成两个JSON文件，分别是 c_cpp_properties.json 和 tasks.json。我们可以在VS Code中直接打开这两个脚本文件，输入命令行完成编译器、路径和库选项等配置，如图1.5所示。
 

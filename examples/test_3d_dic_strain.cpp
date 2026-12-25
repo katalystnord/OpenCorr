@@ -63,7 +63,7 @@ int main()
 	//get the time of start
 	timer_tic = omp_get_wtime();
 
-	//calculate the strain exx, eyy, ezz, exy, eyz, ezx
+	//calculate the strain of the surface: exx, eyy and exy in the plane touching it (ezz, eyz and ezx are NaN)
 	strain->prepare(poi_queue);
 	strain->compute(poi_queue);
 

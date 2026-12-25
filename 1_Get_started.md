@@ -4,18 +4,19 @@ OpenCorr is developed and tested in Microsoft Visual Studio 2019 (VS, community 
 
 ## 1.1 Configuration on Windows
 
-The building environment requires four open source libraries:
+The building environment requires three open source libraries:
 
 - Eigen 3.4.0 ([eigen.tuxfamily.org](http://eigen.tuxfamily.org)), used for basic operations of 2D matrix.
 - OpenCV 4.10.0 ([opencv.org](http://opencv.org)), used to read images, extract and match the 2D image features.
-- FFTW 3.3.5 ([fftw.org](http://fftw.org)), used to speed up the calculation of cross correlation.
 - nanoflann 1.7.0 (https://github.com/jlblancoc/nanoflann), used to search for the nearest neighbors of a point among a point cloud.
+
+This fork carries pocketfft (deps/pocketfft) for the Fourier transforms, where OpenCorr uses FFTW: add that folder to the include paths. The figures below still show FFTW.
 
 These libraries provide comprehensive instructions for installation. The main procedure can be summarized as the following steps:
 
 1. Download the source files (e.g., .h or .cpp), static library files (.lib), and dynamic link library files (.dll) from the websites;
 
-2. Place them into proper folders in your computer. For example, I created a project named OpenCorr in VS. The source codes are stored in folder "D:\OpenCorr\OpenCorr\", the files of the four libraries mentioned above are placed in folder "D:\OpenCorr\", as shown in Figure 1.1;
+2. Place them into proper folders in your computer. For example, I created a project named OpenCorr in VS. The source codes are stored in folder "D:\OpenCorr\OpenCorr\", the files of the libraries mentioned above are placed in folder "D:\OpenCorr\", as shown in Figure 1.1;
 
    ![image](./img/vs_solution.png)
 
@@ -32,9 +33,6 @@ These libraries provide comprehensive instructions for installation. The main pr
 
 Then, add the name list of static library files into the edit box. Beware that the file name ends with "d" in Debug mode for opencv lib.
 
->libfftw3-3.lib
->libfftw3f-3.lib
->libfftw3l-3.lib
 >opencv_world4100.lib
 
 5. Place the dynamic link library files (.dll) into the folder where the executable programs are built (e.g. "D:\OpenCorr\x64\Release\" in Figure 1.1), or the directories listed in system Path;
@@ -49,7 +47,7 @@ There are a few examples in folder "[examples](https://github.com/vincentjzy/Ope
 
 ## 1.2 Configuration on macOS
 
-It is recommended to install the four open source libraries (Eigen, OpenCV, FFTW, and nanoflann) through homebrew ([brew.sh](https://brew.sh)), which is a popular package manager for macOS. To compile the programs with OpenMP, LLVM needs to be installed (also can be done through homebrew). VS Code can be installed directly by downloading the package from its website ([code.visualstudio.com](https://code.visualstudio.com)). Afterward, C/C++ Extension Pack needs to be installed in VS Code.
+It is recommended to install the three open source libraries (Eigen, OpenCV, and nanoflann) through homebrew ([brew.sh](https://brew.sh)), which is a popular package manager for macOS. To compile the programs with OpenMP, LLVM needs to be installed (also can be done through homebrew). VS Code can be installed directly by downloading the package from its website ([code.visualstudio.com](https://code.visualstudio.com)). Afterward, C/C++ Extension Pack needs to be installed in VS Code.
 
 Supposing that the codes of OpenCorr are placed in a folder like /Users/(your username)/Workshop/OpenCorr, open this folder in VS Code (Menu->File->Open Folder..). Then, choose  Tasks: Configure Default Build Task and Tasks: Configure Task in Command Palette (Menu->View->Command Palette). The two commands create two JSON files in sub-folder .vscode: c_cpp_properties.json and tasks.json. We can open the two JSON files in VS Code and add configuration of compiler, include path, and option of libraries (Figure 1.5).
 

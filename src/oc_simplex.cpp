@@ -308,43 +308,9 @@ namespace opencorr
 	{
 		Deformation2D1 deformation(p[0], p[1], p[2], p[3], p[4], p[5]);
 
-		int subset_width = 2 * subset_rx + 1;
-		int subset_height = 2 * subset_ry + 1;
-
-		Point2D local_coor, warped_coor, global_coor;
-		for (int r = 0; r < subset_height; r++)
+		if (!sampleWarped(*instance->tar_subset, *tar_interp, deformation, masked ? instance->ref_subset.get() : nullptr))
 		{
-			for (int c = 0; c < subset_width; c++)
-			{
-				local_coor.x = c - subset_rx;
-				local_coor.y = r - subset_ry;
-				warped_coor = deformation.warp(local_coor);
-				global_coor = instance->tar_subset->center + warped_coor;
-				float sample = tar_interp->compute(global_coor);
-				if (masked && instance->ref_subset->weight(r, c) == 0.f)
-				{
-					//issue #19: a masked pixel takes no part, so it may leave the image; its
-					//value is zeroed by the masked mean below whatever it holds
-					instance->tar_subset->eg_mat(r, c) = 0.f;
-					continue;
-				}
-				//BicubicBspline::compute() returns exactly -1.f (not NaN, not an exception) for
-				//out-of-range coordinates -- a real pixel intensity is never negative, so this
-				//is an unambiguous, cheap way to detect it without duplicating its bounds test.
-				//If only PART of the warped window leaves the image (a deformation guess that
-				//pushes some but not all sample points out of bounds), the resulting subset
-				//isn't uniform, so the tar_mean_norm<=0.f guard below would never catch this on
-				//its own -- without this check, the fabricated -1 values would silently blend
-				//into the cost as if they were real intensities and bias the optimizer. Note:
-				//ICGN2D1::compute() and Uncertainty2D::znssd() share this same exposure (same
-				//BicubicBspline sentinel convention) and are not guarded here since fixing them
-				//is outside this port's scope -- flagged separately for follow-up.
-				if (sample < 0.f)
-				{
-					return 1e10f;
-				}
-				instance->tar_subset->eg_mat(r, c) = sample;
-			}
+			return 1e10f; //a very poor match, not a NaN
 		}
 
 		float tar_mean_norm = masked
@@ -366,10 +332,8 @@ namespace opencorr
 		int subset_rx = subset_radius_x;
 		int subset_ry = subset_radius_y;
 
-		if (poi->y - subset_ry < 0 || poi->x - subset_rx < 0
-			|| poi->y + subset_ry > ref_img->height - 1 || poi->x + subset_rx > ref_img->width - 1
-			|| std::fabs(poi->deformation.u) >= ref_img->width || std::fabs(poi->deformation.v) >= ref_img->height
-			|| std::isnan(poi->deformation.u) || std::isnan(poi->deformation.v)
+		if (!subsetFits(*poi, subset_rx, subset_ry, ref_img->width, ref_img->height)
+			|| !std::isfinite(poi->deformation.u) || !std::isfinite(poi->deformation.v)
 			|| std::isnan(poi->deformation.ux) || std::isnan(poi->deformation.uy)
 			|| std::isnan(poi->deformation.vx) || std::isnan(poi->deformation.vy))
 		{
