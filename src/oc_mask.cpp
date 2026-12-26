@@ -125,4 +125,85 @@ namespace opencorr
 		return (int)(valid == 0).count();
 	}
 
+
+	namespace
+	{
+		//growAlongRows() for one line of a volume, `stride` apart, through `line`
+		void growLine(uint8_t* first, size_t stride, int n, int reach, std::vector<uint8_t>& line)
+		{
+			line.resize(n);
+			int count = 0;
+			for (int i = 0; i < std::min(reach, n); i++) count += first[i * stride] == 0;
+			for (int i = 0; i < n; i++)
+			{
+				if (i + reach < n) count += first[(size_t)(i + reach) * stride] == 0;
+				if (i - reach - 1 >= 0) count -= first[(size_t)(i - reach - 1) * stride] == 0;
+				line[i] = count == 0;
+			}
+			for (int i = 0; i < n; i++) first[i * stride] = line[i];
+		}
+	}
+
+	ValidVoxelMask3D::ValidVoxelMask3D(const std::vector<uint8_t>& valid, int dim_x, int dim_y, int dim_z, int pull_in)
+		: dim_x(dim_x), dim_y(dim_y), dim_z(dim_z), pull_in(pull_in), valid(valid)
+	{
+		if (dim_x < 1 || dim_y < 1 || dim_z < 1 || pull_in < 0 || valid.size() != (size_t)dim_x * dim_y * dim_z)
+		{
+			throw std::string("ValidVoxelMask3D: a byte is needed for each voxel, and pull_in must not be negative");
+		}
+
+		//a cube is separable: grow what is not valid along x, then y, then z
+		uint8_t* const all = this->valid.data();
+		const size_t slice = (size_t)dim_x * dim_y;
+#pragma omp parallel
+		{
+			std::vector<uint8_t> line;
+#pragma omp for
+			for (int z = 0; z < dim_z; z++)
+			{
+				for (int y = 0; y < dim_y; y++) growLine(all + z * slice + (size_t)y * dim_x, 1, dim_x, pull_in, line);
+				for (int x = 0; x < dim_x; x++) growLine(all + z * slice + x, dim_x, dim_y, pull_in, line);
+			}
+#pragma omp for
+			for (int y = 0; y < dim_y; y++)
+			{
+				for (int x = 0; x < dim_x; x++) growLine(all + (size_t)y * dim_x + x, slice, dim_z, pull_in, line);
+			}
+		}
+	}
+
+	bool ValidVoxelMask3D::isValid(int x, int y, int z) const
+	{
+		if (x < 0 || y < 0 || z < 0 || x >= dim_x || y >= dim_y || z >= dim_z)
+		{
+			return true;
+		}
+		return valid[((size_t)z * dim_y + y) * dim_x + x] != 0;
+	}
+
+	int ValidVoxelMask3D::validCount(int center_x, int center_y, int center_z, int radius_x, int radius_y, int radius_z) const
+	{
+		int count = 0;
+		for (int z = center_z - radius_z; z <= center_z + radius_z; z++)
+		{
+			for (int y = center_y - radius_y; y <= center_y + radius_y; y++)
+			{
+				for (int x = center_x - radius_x; x <= center_x + radius_x; x++) count += isValid(x, y, z);
+			}
+		}
+		return count;
+	}
+
+	int ValidVoxelMask3D::fillRow(int x, int y, int z, int n, float* weight) const
+	{
+		int count = 0;
+		for (int i = 0; i < n; i++)
+		{
+			const bool ok = isValid(x + i, y, z);
+			weight[i] = ok ? 1.f : 0.f;
+			count += ok;
+		}
+		return count;
+	}
+
 }//namespace opencorr

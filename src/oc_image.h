@@ -66,7 +66,13 @@ namespace opencorr
 
 		Image3D(int dim_x, int dim_y, int dim_z);
 		Image3D(std::string file_path);
-		~Image3D() = default;
+		//⚑ It owns its voxels. Left to release(), a volume nobody remembered to release kept its
+		//memory for good, and a copy of one shared it.
+		~Image3D();
+		Image3D(Image3D&& other) noexcept;
+		Image3D& operator=(Image3D&& other) noexcept;
+		Image3D(const Image3D&) = delete;
+		Image3D& operator=(const Image3D&) = delete;
 
 		void loadBin(std::string file_path);
 		void loadTiff(std::string file_path);

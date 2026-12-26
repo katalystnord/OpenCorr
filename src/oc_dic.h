@@ -173,6 +173,13 @@ namespace opencorr
 		void setImages(Image3D& ref_img, Image3D& tar_img);
 		void setSubset(int radius_x, int radius_y, int radius_z);
 
+		//Correlate only over the voxels `mask` keeps, as DIC::setValidPixels() does for a
+		//photograph: not owned, and a cube it does not touch is computed exactly as without
+		//one. FFTCC3D and ICGN3D1 heed it; FeatureAffine3D does not.
+		const ValidVoxelMask3D* valid_voxels = nullptr;
+		float min_valid_share = DIC::kDefaultMinValidShare;
+		void setValidVoxels(const ValidVoxelMask3D* mask, float min_valid_share = DIC::kDefaultMinValidShare);
+
 		virtual void prepare() = 0;
 		virtual void compute(POI3D* POI) = 0;
 		virtual void compute(std::vector<POI3D>& poi_queue) = 0;

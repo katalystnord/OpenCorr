@@ -18,6 +18,7 @@
 #define _MASK_H_
 
 #include <cstdint>
+#include <vector>
 
 #include "oc_array.h"
 #include "oc_shape.h"
@@ -66,6 +67,31 @@ namespace opencorr
 
 	private:
 		Eigen::Array<uint8_t, Eigen::Dynamic, Eigen::Dynamic> valid; //height x width, 1 = valid
+	};
+
+	//The same for a volume: which voxels of the REFERENCE a cube may correlate over. What is
+	//not the specimen, a holder or a platen, moves in its own way and pulls at every cube that
+	//holds some of it. Given a byte for each voxel, not 0 where it is the specimen, x fastest
+	//and then y, since what is the specimen in a scan is rarely a shape one could write down.
+	class ValidVoxelMask3D
+	{
+	public:
+		ValidVoxelMask3D(const std::vector<uint8_t>& valid, int dim_x, int dim_y, int dim_z, int pull_in);
+
+		int dim_x, dim_y, dim_z;
+		int pull_in;
+
+		//after pull-in; true outside the volume
+		bool isValid(int x, int y, int z) const;
+
+		//in the cube of these radii centred on the voxel
+		int validCount(int center_x, int center_y, int center_z, int radius_x, int radius_y, int radius_z) const;
+
+		//n voxels along x from this one, as 0 or 1; returns how many are valid
+		int fillRow(int x, int y, int z, int n, float* weight) const;
+
+	private:
+		std::vector<uint8_t> valid; //1 = valid
 	};
 
 }//namespace opencorr

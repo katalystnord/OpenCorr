@@ -152,6 +152,33 @@ namespace opencorr
 		load(file_path);
 	}
 
+	Image3D::~Image3D()
+	{
+		release();
+	}
+
+	Image3D::Image3D(Image3D&& other) noexcept
+		: dim_x(other.dim_x), dim_y(other.dim_y), dim_z(other.dim_z), size(other.size), file_path(std::move(other.file_path)), vol_mat(other.vol_mat)
+	{
+		other.vol_mat = nullptr;
+	}
+
+	Image3D& Image3D::operator=(Image3D&& other) noexcept
+	{
+		if (this != &other)
+		{
+			release();
+			dim_x = other.dim_x;
+			dim_y = other.dim_y;
+			dim_z = other.dim_z;
+			size = other.size;
+			file_path = std::move(other.file_path);
+			vol_mat = other.vol_mat;
+			other.vol_mat = nullptr;
+		}
+		return *this;
+	}
+
 	void Image3D::loadBin(std::string file_path)
 	{
 		if (vol_mat != nullptr)

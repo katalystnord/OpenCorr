@@ -95,6 +95,7 @@
  and for a diff against upstream that leaves its arithmetic untouched.
 */
 
+#include <array>
 #include <cmath>
 #include <iostream>
 #include <random>
@@ -812,6 +813,113 @@ int main()
 			!(plain[0].deformation.u == 7.f && plain[0].deformation.v == -5.f), got_plain);
 		check("masked, the guess is the specimen's movement",
 			masked[0].deformation.u == 7.f && masked[0].deformation.v == -5.f, got_masked);
+	}
+
+	//--- 11. a volume ---
+	cout << endl << "=== ValidVoxelMask3D, ICGN3D1, FFTCC3D ===" << endl;
+	{
+		//lopsided in every direction, and one voxel that is not valid
+		const int nx = 9, ny = 7, nz = 8;
+		vector<uint8_t> all((size_t)nx * ny * nz, 1);
+		all[(size_t)(5 * ny + 2) * nx + 6] = 0;
+		const ValidVoxelMask3D one(all, nx, ny, nz, 1);
+		int wrong = 0;
+		for (int z = -1; z <= nz; z++)
+			for (int y = -1; y <= ny; y++)
+				for (int x = -1; x <= nx; x++)
+					wrong += one.isValid(x, y, z) == (abs(x - 6) <= 1 && abs(y - 2) <= 1 && abs(z - 5) <= 1);
+		check("one voxel takes the 27 around it, and nothing outside the volume", wrong == 0, to_string(wrong) + " wrong");
+		check("counted in a cube with three radii", one.validCount(7, 1, 4, 2, 1, 1) == 45 - 3 * 2 * 2,
+			to_string(one.validCount(7, 1, 4, 2, 1, 1)));
+	}
+	{
+		//material left of a slanted face moves one way, a holder right of it the other
+		const int X = 66, Y = 44, Z = 48, r = 9;
+		const auto held = [](double x, double y, double z) { return x + 0.3 * y - 0.2 * z < 38.; };
+		std::mt19937 random(11);
+		std::uniform_real_distribution<double> any(0., 1.);
+		vector<array<double, 4>> blobs;
+		for (int i = 0; i < 2600; i++)
+		{
+			blobs.push_back({ any(random) * (X + 12) - 6, any(random) * (Y + 12) - 6, any(random) * (Z + 12) - 6, 40 + 60 * any(random) });
+		}
+		const auto made = [&](array<double, 3> material, array<double, 3> holder)
+		{
+			Image3D volume(X, Y, Z);
+			fill_n(volume.vol_mat[0][0], volume.size, 0.f);
+			vector<float> two[2] = { vector<float>(volume.size, 0.f), vector<float>(volume.size, 0.f) };
+			for (int part = 0; part < 2; part++)
+			{
+				const array<double, 3>& by = part ? holder : material;
+				for (const auto& b : blobs)
+				{
+					const double cx = b[part ? 1 : 0] + by[0], cy = b[part ? 0 : 1] + by[1], cz = b[2] + by[2];
+					for (int z = max(0, (int)cz - 5); z <= min(Z - 1, (int)cz + 6); z++)
+						for (int y = max(0, (int)cy - 5); y <= min(Y - 1, (int)cy + 6); y++)
+							for (int x = max(0, (int)cx - 5); x <= min(X - 1, (int)cx + 6); x++)
+							{
+								const double q = (x - cx) * (x - cx) + (y - cy) * (y - cy) + (z - cz) * (z - cz);
+								two[part][((size_t)z * Y + y) * X + x] += (float)((part ? 2 : 1) * b[3] * exp(-q / 6.));
+							}
+				}
+			}
+			for (int z = 0; z < Z; z++)
+				for (int y = 0; y < Y; y++)
+					for (int x = 0; x < X; x++)
+						volume.vol_mat[z][y][x] = two[held(x - material[0], y - material[1], z - material[2]) ? 0 : 1][((size_t)z * Y + y) * X + x];
+			return volume;
+		};
+		const array<double, 3> went{ 2.3, -1.4, 1.7 };
+		Image3D before = made({ 0, 0, 0 }, { 0, 0, 0 }), after = made(went, { -1.5, 2.2, -2.6 });
+		vector<uint8_t> all((size_t)X * Y * Z);
+		for (size_t i = 0; i < all.size(); i++) all[i] = held(i % X, i / X % Y, i / ((size_t)X * Y));
+		const ValidVoxelMask3D volume_mask(all, X, Y, Z, 2);
+
+		vector<POI3D> beside, clear;
+		for (int y = 12; y <= 28; y += 8)
+			for (int z = 14; z <= 32; z += 9)
+			{
+				beside.emplace_back((int)(38 - 0.3 * y + 0.2 * z) - 5, y, z);
+				clear.emplace_back(12, y, z);
+			}
+		const auto off = [&](const vector<POI3D>& q)
+		{
+			double worst = 0;
+			for (const POI3D& p : q)
+				worst = max({ worst, p.result.zncc > 0 ? 0. : 99., fabs(p.deformation.u - went[0]), fabs(p.deformation.v - went[1]), fabs(p.deformation.w - went[2]) });
+			return worst;
+		};
+		FFTCC3D search(r, r, r, 4);
+		ICGN3D1 solver(r, r, r, 0.001f, 30, 4);
+		search.setImages(before, after);
+		solver.setImages(before, after);
+		solver.prepare();
+		const auto both = [&](vector<POI3D> q) { search.compute(q); solver.compute(q); return q; };
+		const vector<POI3D> plain = both(beside), plain_clear = both(clear);
+		search.setValidVoxels(&volume_mask);
+		solver.setValidVoxels(&volume_mask);
+		vector<POI3D> guesses = beside;
+		search.compute(guesses);
+		const vector<POI3D> masked = both(beside), masked_clear = both(clear);
+		check("unmasked, the holder pulls at the cubes beside it (the fixture bites)", off(plain) > 0.3, to_string(off(plain)));
+		check("masked, the starting guess is within a voxel", off(guesses) < 1., to_string(off(guesses)));
+		check("masked, they went where the material went", off(masked) < 0.02, to_string(off(masked)));
+		bool alike = true;
+		for (size_t i = 0; i < clear.size(); i++)
+			alike = alike && plain_clear[i].deformation.u == masked_clear[i].deformation.u && plain_clear[i].result.zncc == masked_clear[i].result.zncc;
+		check("a cube the mask does not touch is computed as without one", alike);
+
+		POI3D deep(47, 20, 20);
+		solver.compute(&deep);
+		check("too little of a cube is refused, with its reason", deep.result.zncc == (float)STATUS_TOO_FEW_VALID_PIXELS, to_string(deep.result.zncc));
+		POI3D known(beside[4]);
+		const float share = (float)volume_mask.validCount((int)known.x, (int)known.y, (int)known.z, r, r, r) / 6859.f;
+		solver.setValidVoxels(&volume_mask, share + 0.01f);
+		solver.compute(&known);
+		check("and the least share is the caller's", known.result.zncc == (float)STATUS_TOO_FEW_VALID_PIXELS);
+
+		Image3D moved = std::move(before);
+		check("a volume moves without its voxels being copied, and leaves nothing behind", before.vol_mat == nullptr && moved.vol_mat != nullptr);
 	}
 
 	cout << endl << (failures == 0 ? "ALL PASS" : to_string(failures) + " FAILED") << endl;

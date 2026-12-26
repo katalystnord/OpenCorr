@@ -276,34 +276,64 @@ namespace opencorr
 		float ref_norm = 0.f;
 		float tar_norm = 0.f;
 
+		//as in FFTCC2D: only what the mask keeps takes part, in both subsets
+		std::vector<float> weight;
+		int valid_count = subset_size;
+		if (valid_voxels != nullptr)
+		{
+			weight.resize(subset_size);
+			valid_count = 0;
+			for (int row = 0; row < subset_dim_y * subset_dim_z; row++)
+			{
+				valid_count += valid_voxels->fillRow((int)poi->x - subset_radius_x, (int)poi->y + row % subset_dim_y - subset_radius_y,
+					(int)poi->z + row / subset_dim_y - subset_radius_z, subset_dim_x, &weight[(size_t)row * subset_dim_x]);
+			}
+			if (valid_count == 0)
+			{
+				return;
+			}
+			if (valid_count == subset_size)
+			{
+				weight.clear();
+			}
+		}
+		const bool masked = !weight.empty();
+
 		for (int i = 0; i < subset_dim_z; i++)
 		{
 			for (int j = 0; j < subset_dim_y; j++)
 			{
 				for (int k = 0; k < subset_dim_x; k++)
 				{
+					const float w = masked ? weight[(i * subset_dim_y + j) * subset_dim_x + k] : 1.f;
+
 					//fill the reference subset
 					Point3D ref_point(poi->x + k - subset_radius_x, poi->y + j - subset_radius_y, poi->z + i - subset_radius_z);
 					float value = ref_img->vol_mat[(int)ref_point.z][(int)ref_point.y][(int)ref_point.x];
 					fftcc.ref_subset[(i * subset_dim_y + j) * subset_dim_x + k] = value;
-					ref_mean += value;
+					ref_mean += w * value;
 
 					//fill the target subset with initial guess of displacement
 					Point3D tar_point = ref_point + initial_displacement;
 					value = tar_img->vol_mat[(int)tar_point.z][(int)tar_point.y][(int)tar_point.x];
 					fftcc.tar_subset[(i * subset_dim_y + j) * subset_dim_x + k] = value;
-					tar_mean += value;
+					tar_mean += w * value;
 				}
 			}
 		}
-		ref_mean /= subset_size;
-		tar_mean /= subset_size;
+		ref_mean /= valid_count;
+		tar_mean /= valid_count;
 
 		//zero-mean operation of gray-scale values in the two subsets
 		for (int i = 0; i < subset_size; i++)
 		{
 			fftcc.ref_subset[i] -= ref_mean;
 			fftcc.tar_subset[i] -= tar_mean;
+			if (masked)
+			{
+				fftcc.ref_subset[i] *= weight[i];
+				fftcc.tar_subset[i] *= weight[i];
+			}
 			ref_norm += fftcc.ref_subset[i] * fftcc.ref_subset[i];
 			tar_norm += fftcc.tar_subset[i] * fftcc.tar_subset[i];
 		}

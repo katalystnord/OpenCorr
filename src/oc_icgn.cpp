@@ -154,6 +154,18 @@ namespace opencorr
 		const Point3D off(poi->x - voxel.x, poi->y - voxel.y, poi->z - voxel.z);
 
 		const int columns = grid.columns(), rows = grid.rows();
+		int valid = grid.size();
+		if (valid_voxels != nullptr)
+		{
+			valid = valid_voxels->validCount((int)voxel.x, (int)voxel.y, (int)voxel.z, grid.radius_x, grid.radius_y, grid.radius_z);
+			if ((float)valid < min_valid_share * (float)grid.size())
+			{
+				poi->result.zncc = (float)STATUS_TOO_FEW_VALID_PIXELS;
+				return;
+			}
+		}
+		const bool masked = valid < grid.size();
+
 		work.resize(columns, rows, 3);
 		for (int c = 0; c < columns; c++) work.along[c] = (float)(c - grid.radius_x);
 		for (int row = 0; row < rows; row++)
@@ -162,8 +174,17 @@ namespace opencorr
 			const size_t start = (size_t)row * columns;
 			std::copy_n(&ref_img->vol_mat[z][y][left], columns, &work.ref[start]);
 			slopes(*ref_img, left, y, z, columns, &work.gradient[0][start], &work.gradient[1][start], &work.gradient[2][start]);
+			if (masked)
+			{
+				valid_voxels->fillRow(left, y, z, columns, &work.weight[start]);
+				for (int a = 0; a < 3; a++)
+				{
+					for (int c = 0; c < columns; c++) work.gradient[a][start + c] *= work.weight[start + c];
+				}
+			}
 		}
-		const float ref_norm = zeroMeanNorm(work.ref.data(), nullptr, grid.size(), grid.size());
+		const float* weight = masked ? work.weight.data() : nullptr;
+		const float ref_norm = zeroMeanNorm(work.ref.data(), weight, grid.size(), valid);
 
 		GaussNewton<Affine3D> steps;
 		if (!invertHessian(shapeHessian<Affine3D>(work, grid), steps.inverse))
@@ -179,7 +200,7 @@ namespace opencorr
 		Deformation3D1 current(guess.u - guess.ux * off.x - guess.uy * off.y - guess.uz * off.z, guess.ux, guess.uy, guess.uz,
 			guess.v - guess.vx * off.x - guess.vy * off.y - guess.vz * off.z, guess.vx, guess.vy, guess.vz,
 			guess.w - guess.wx * off.x - guess.wy * off.y - guess.wz * off.z, guess.wx, guess.wy, guess.wz);
-		const InverseCompositionalRun run = iterate<Affine3D>(work, grid, nullptr, grid.size(), ref_norm, *tar_interp, voxel, current, steps, conv_criterion, stop_condition);
+		const InverseCompositionalRun run = iterate<Affine3D>(work, grid, weight, valid, ref_norm, *tar_interp, voxel, current, steps, conv_criterion, stop_condition);
 		if (run.status == STATUS_INVALID_SUBSET_OR_GUESS)
 		{
 			poi->result.zncc = run.status;
