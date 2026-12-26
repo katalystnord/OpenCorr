@@ -94,6 +94,12 @@ namespace opencorr
 		this->tar_img = &tar_img;
 	}
 
+	void DVC::setValidVoxels(const ValidVoxelMask3D* mask, float min_valid_share)
+	{
+		valid_voxels = mask;
+		this->min_valid_share = min_valid_share;
+	}
+
 	void DVC::setSubset(int radius_x, int radius_y, int radius_z)
 	{
 		subset_radius_x = radius_x;
