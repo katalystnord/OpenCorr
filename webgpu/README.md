@@ -19,9 +19,9 @@ that a card shared with a desktop is never held for long.
 
 ## What departs from the plan, and why
 
-- One point per invocation, not one per workgroup. There are tens of thousands of
-  points, so there is no shortage of parallel work, and it needs no shared memory
-  and no barriers.
+- For photographs, one point per invocation, not one per workgroup. There are tens of
+  thousands of points, so there is no shortage of parallel work, and it needs no shared
+  memory and no barriers. For volumes it is one per workgroup (*Volumes* below).
 - The plain image is sampled, not a table of 16 coefficients per pixel. They hold
   the same information; the image takes a sixteenth of the memory, so the default
   128 MiB buffer limit no longer stops at 2 megapixels.
@@ -93,7 +93,28 @@ wgpu 0.33 does not start a variable inside a loop at zero each time round, as th
 language says it should: it kept the last value, and every answer was wrong. Give every
 one its value.
 
-**Not known: how fast it is on a card.** On the software driver it is slower than the CPU
-engine by a factor of thirty to ninety, which says nothing about a card. `webgpu/compare.sh
-radeon` measures it. Points are handed over in a random order, so that a stretch of
-refused points cannot make the next piece too long for a card that also draws a desktop.
+### On a graphics card (2026-12-26)
+
+Radeon RX 9070 (RADV) against the CPU engine on 24 threads, copying included. Other programs
+were using the processor, so the CPU times, and with them the ratios, are not those of an
+idle machine.
+
+| | points | CPU | card |
+|---|---|---|---|
+| made, cubes of 21 voxels | 2,224 | 0.11 s | 0.03 s |
+| the aluminum foam, cubes of 33 voxels | 50,540, of which 6,951 solve | 19.8 to 22.0 s | 6.2 to 7.0 s |
+
+**The first way was five times slower than the CPU.** It gave each point to one invocation, as
+for photographs. A cube is 36,000 samples, so one point took 0.3 s, and a piece of work
+short enough for a desktop held 16 points: a hundredth of the card. Now 64 invocations share a
+point; with 32 the foam took 10.5 s.
+
+Same status at every point. Where both take the same number of steps the movement agrees
+within 8e-5 voxels. Seven of 6,951 points on the foam take one step more or less, because their
+step is within rounding of the stopping rule (0.000999 against 0.001), and differ by up to 8e-4.
+
+Broken on purpose, on the card, and noticed: one invocation's sums lost, a moment of the
+Hessian in another's place, the last row left out, a sample outside the volume kept.
+
+Points are handed over in a random order, so that a stretch of refused points cannot make
+the next piece too long for a card that also draws a desktop.

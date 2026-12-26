@@ -56,7 +56,7 @@ def solve():
     device.queue.on_submitted_work_done_sync()
     t1 = time.perf_counter()
     r = run['radius']
-    longest = gpu.in_pieces(device, pipeline, group, params, count, 16, 16, lambda first, n: np.array(
+    longest = gpu.in_pieces(device, pipeline, group, params, count, 1, 16, lambda first, n: np.array(
         [(run['nx'], run['ny'], run['nz'], run['iterations'], r, r, r, run['criterion'],
           first, n, 0, 0)], PARAMS))
     t2 = time.perf_counter()
@@ -93,11 +93,18 @@ for name, mask in (('solved', solved), ('correlating above 0.9', good)):
     print(f'  {name}, {mask.sum()} points: movement differs by {np.median(move):.1e} voxels median, '
           f'{move.max():.1e} at most; its slopes by {slope.max():.1e} at most')
     if mask is good:
-        agrees &= bool((move < 3e-4).all() and (slope < 5e-5).all())
-fit = np.abs(got - want)[good, ZNCC].max() if good.any() else 0
+        # A step that rounding puts on the other side of the stopping rule is one step more or
+        # less, and that step is no longer than the rule.
+        even = (got[:, ITERATION] == want[:, ITERATION])[mask]
+        print(f'  of those, {(~even).sum()} took another number of steps; the others differ by '
+              f'{move[even].max():.1e} at most')
+        agrees &= bool((move[even] < 1.5e-4).all() and (slope[even] < 5e-5).all()
+                       and (move[~even] < 1.5 * run['criterion']).all())
+even = good & (got[:, ITERATION] == want[:, ITERATION])
+fit = np.abs(got - want)[even, ZNCC].max() if even.any() else 0
 same = (got[solved, ITERATION] == want[solved, ITERATION]).mean()
 agrees &= bool(fit < 5e-6 and same > 0.995)
-print(f'  correlation differs by {fit:.1e} at most; same number of iterations at '
+print(f'  with the same number of steps the correlation differs by {fit:.1e} at most; same number of steps at '
       f'{100 * same:.2f} %')
 total = sum(times)
 print(f"  CPU ({run['threads']} threads) {run['solve_s']:.3f} s, this device {total:.3f} s = "
