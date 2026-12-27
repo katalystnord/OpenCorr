@@ -42,6 +42,8 @@
     than the full subset would claim), unchanged where the mask does not reach.
  10. FFTCC2D: a masked starting guess finds the specimen's movement where the
     unmasked one locks onto the static background.
+ 11. A crack with the specimen on both sides, each moving its own way: every solver keeps
+    to the side the point lies on (red until 2026-12-28: both sides were correlated).
  Plus: the masked mean and norm on a lopsided 3 x 5 subset by hand, and a swap of
  what shows through the hole, which must change next to nothing beside it.
 
@@ -926,6 +928,68 @@ int main()
 
 		Image3D moved = std::move(before);
 		check("a volume moves without its voxels being copied, and leaves nothing behind", before.vol_mat == nullptr && moved.vol_mat != nullptr);
+	}
+
+	//--- 11. a subset beside a crack keeps to its own side ---
+	cout << endl << "=== a crack: each side for itself ===" << endl;
+	{
+		//The part above y = 100 moves up by 0.8 px and the part below down by 0.7: a crack 1.5 px
+		//open, drawn as a cut 3 px wide. Both sides are the specimen, and correlate well together.
+		Image2D whole(kWidth, kHeight), open(kWidth, kHeight);
+		for (int y = 0; y < kHeight; y++)
+			for (int x = 0; x < kWidth; x++)
+			{
+				whole.eg_mat(y, x) = specimen.at((float)x, (float)y);
+				open.eg_mat(y, x) = kTargetOffset + kTargetGain * specimen.at(x - 0.3f, y < 100 ? y + 0.8f : y - 0.7f);
+			}
+		OrderedRegion2D cracked;
+		cracked.add(make_unique<Polygon2D>(vector<int>{ 0, kWidth - 1, kWidth - 1, 0 }, vector<int>{ 0, 0, kHeight - 1, kHeight - 1 }));
+		cracked.cut(make_unique<Polygon2D>(vector<int>{ -10, kWidth + 10, kWidth + 10, -10 }, vector<int>{ 98, 98, 101, 101 }));
+		const ValidPixelMask2D sides(cracked, kWidth, kHeight, 2);
+
+		vector<Point2D> beside;
+		for (int x : { 40, 87, 131, 190 })
+			for (int d : { 4, 7, 12 })
+			{
+				beside.push_back(Point2D((float)x, (float)(98 - d)));
+				beside.push_back(Point2D((float)x, (float)(101 + d)));
+			}
+		auto worstOf = [&](DIC& solver) {
+			solver.setImages(whole, open);
+			solver.prepare();
+			solver.setValidPixels(&sides);
+			vector<POI2D> queue;
+			for (const Point2D& at : beside)
+			{
+				POI2D poi(at);
+				poi.deformation.v = at.y < 100 ? -1.f : 1.f;
+				queue.push_back(poi);
+			}
+			solver.compute(queue);
+			solver.setValidPixels(nullptr);
+			float worst = 0.f;
+			for (const POI2D& poi : queue)
+				worst = max(worst, poi.result.zncc > 0.f ? hypot(poi.deformation.u - 0.3f, poi.deformation.v - (poi.y < 100 ? -0.8f : 0.7f)) : 9.f);
+			return worst;
+		};
+		ICGN2D1 icgn1(kRadius, kRadius, 0.001f, 30, 1);
+		ICGN2D2 icgn2(kRadius, kRadius, 0.001f, 30, 1);
+		ICLM2D1 iclm(kRadius, kRadius, 0.001f, 60, 1);
+		NR2D1 nr(kRadius, kRadius, 0.001f, 30, 1);
+		SimplexMatch2D simplex(kRadius, kRadius, 1);
+		const float a = worstOf(icgn1), b = worstOf(icgn2), c = worstOf(iclm), d = worstOf(nr), e = worstOf(simplex);
+		check("ICGN2D1 beside a crack", a < 0.02f, to_string(a) + " px at worst");
+		check("ICGN2D2 beside a crack", b < 0.03f, to_string(b) + " px at worst");
+		check("ICLM2D1 beside a crack", c < 0.02f, to_string(c) + " px at worst");
+		check("NR2D1 beside a crack", d < 0.02f, to_string(d) + " px at worst");
+		check("SimplexMatch2D beside a crack", e < 0.03f, to_string(e) + " px at worst");
+
+		//4 px above the cut: the subset holds 23 rows of its own side, pulled in, and 9 of the other
+		check("only its own side is counted", sides.validCount(87, 94, 16, 16) == 33 * 18, to_string(sides.validCount(87, 94, 16, 16)));
+		//A center in the cut itself belongs to the side nearer to it.
+		Eigen::MatrixXf weight;
+		sides.fillWeight(87, 98, 16, 16, weight);
+		check("a center on the cut's edge takes the nearer side", weight(0, 16) == 1.f && weight(32, 16) == 0.f);
 	}
 
 	cout << endl << (failures == 0 ? "ALL PASS" : to_string(failures) + " FAILED") << endl;

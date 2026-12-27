@@ -54,12 +54,17 @@ namespace opencorr
 		//after pull-in; true outside the image
 		bool isValid(int x, int y) const;
 
-		//valid pixels in the (2*radius_x + 1) x (2*radius_y + 1) subset centred on
-		//(center_x, center_y), and that count as a share of the whole subset
+		//⚑ What a subset may correlate over is not every valid pixel in it but those CONNECTED
+		//to its center, within the subset: across a crack or a thin cut lies the specimen
+		//too, and it moves another way. Connected along a side, not over a corner. Where the
+		//center is itself not valid, the valid pixel nearest to it stands for it.
+		//
+		//How many those are in the (2*radius_x + 1) x (2*radius_y + 1) subset centred on
+		//(center_x, center_y), and as a share of the whole subset.
 		int validCount(int center_x, int center_y, int radius_x, int radius_y) const;
 		float validShare(int center_x, int center_y, int radius_x, int radius_y) const;
 
-		//the same subset as a 0/1 weight, rows by y; returns the valid count
+		//the same pixels as a 0/1 weight, rows by y; returns how many
 		int fillWeight(int center_x, int center_y, int radius_x, int radius_y, Eigen::MatrixXf& weight) const;
 
 		//invalid pixels in the whole image, after pull-in

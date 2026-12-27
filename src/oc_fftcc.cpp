@@ -119,12 +119,15 @@ namespace opencorr
 		if (valid_pixels != nullptr)
 		{
 			weight.assign(subset_size, 1.f);
+			//its subset is one pixel shorter to the right and below than the mask's
+			Eigen::MatrixXf counts;
+			valid_pixels->fillWeight((int)poi->x, (int)poi->y, subset_radius_x, subset_radius_y, counts);
 			valid_count = 0;
 			for (int r = 0; r < subset_height; r++)
 			{
 				for (int c = 0; c < subset_width; c++)
 				{
-					const bool ok = valid_pixels->isValid((int)poi->x + c - subset_radius_x, (int)poi->y + r - subset_radius_y);
+					const bool ok = counts(r, c) != 0.f;
 					weight[r * subset_width + c] = ok ? 1.f : 0.f;
 					valid_count += ok ? 1 : 0;
 				}
