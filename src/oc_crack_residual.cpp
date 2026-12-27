@@ -79,7 +79,7 @@ namespace opencorr
 	{
 		residual_map = Eigen::MatrixXf::Constant(tar_img.height, tar_img.width, -1.f);
 
-		BicubicBspline ref_interp(ref_img);
+		QuinticBspline ref_interp(ref_img);
 		ref_interp.prepare();
 
 		int min_x = 0, max_x = tar_img.width - 1;
@@ -181,7 +181,7 @@ namespace opencorr
 
 				Point2D source_location(x_loc, y_loc);
 				float predicted = ref_interp.compute(source_location);
-				if (predicted == BicubicBspline::OUT_OF_BOUNDS)
+				if (predicted == QuinticBspline::OUT_OF_BOUNDS)
 				{
 					continue; //predicted source location falls outside the reference image
 				}

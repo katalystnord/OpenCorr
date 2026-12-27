@@ -45,6 +45,10 @@
     size and were written past, or the transform kept its first shape.
 15. The simplex search from a guess off the picture. It answered with a correlation of
     minus five billion, which no reason belongs to.
+16. An error that repeats with every pixel of movement. The solvers read photographs
+    with four samples along each direction, and were off by up to 0.014 px, all the same way, without any noise.
+    On a pattern of its own: the dots above have edges a quarter of a pixel wide, finer
+    than pixels can hold, and no way of reading them is right.
 */
 
 #include <algorithm>
@@ -644,6 +648,43 @@ int main()
 		p.deformation.u = 5000.f;
 		solver.compute(&p);
 		check(p.result.zncc == (float)STATUS_INVALID_SUBSET_OR_GUESS, "15. a guess off the picture: " + std::to_string(p.result.zncc));
+	}
+
+	//--- 16. movements by a part of a pixel ---
+	{
+		const int n = 200;
+		//spots of a sharp photograph: a standard deviation of 0.75 px
+		std::mt19937 rng(11);
+		std::uniform_real_distribution<double> any(0, 1);
+		std::vector<Dot> spots;
+		for (int i = 0; i < 3200; i++) spots.push_back({ any(rng) * n, any(rng) * n, 20 + 60 * any(rng) });
+		auto photo = [&](double u, double v) {
+			Image2D img(n, n);
+			img.eg_mat.setConstant(40.f);
+			for (const Dot& d : spots)
+				for (int y = std::max(0, (int)(d.y + v) - 8); y <= std::min(n - 1, (int)(d.y + v) + 9); y++)
+					for (int x = std::max(0, (int)(d.x + u) - 8); x <= std::min(n - 1, (int)(d.x + u) + 9); x++)
+						img.eg_mat(y, x) += (float)(d.r * std::exp(-(std::pow(x - d.x - u, 2) + std::pow(y - d.y - v, 2)) / (2 * 0.75 * 0.75)));
+			return img;
+		};
+		Image2D ref = photo(0, 0);
+		std::vector<POI2D> grid;
+		for (int y = 30; y < n - 30; y += 10)
+			for (int x = 30; x < n - 30; x += 10) grid.push_back(POI2D(Point2D((float)x, (float)y)));
+		double worst = 0;
+		for (double u : { 0.25, 0.5, 0.75 })
+		{
+			Image2D tar = photo(u, -u);
+			std::vector<POI2D> q = grid;
+			ICGN2D1 solver(14, 14, 0.0002f, 40, 4);
+			solver.setImages(ref, tar);
+			solver.prepare();
+			solver.compute(q);
+			double x = 0, y = 0;
+			for (const POI2D& p : q) { x += p.deformation.u - u; y += p.deformation.v + u; }
+			worst = std::max({ worst, std::fabs(x / q.size()), std::fabs(y / q.size()) });
+		}
+		check(worst < 0.004, "16. moved by a part of a pixel, on average at worst " + std::to_string(worst) + " px off");
 	}
 
 	printf("%d failure(s)\n", failures);

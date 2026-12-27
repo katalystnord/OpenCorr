@@ -84,8 +84,11 @@ int main()
 	Image2D picture(200, 180);
 	for (int r = 0; r < 180; r++)
 		for (int c = 0; c < 200; c++) picture.eg_mat(r, c) = 120.f + 90.f * std::sin(0.31f * c + 0.2f) * std::cos(0.27f * r);
-	BicubicBspline spline(picture);
-	spline.prepare();
+	BicubicBspline four(picture);
+	QuinticBspline six(picture);
+	four.prepare();
+	six.prepare();
+	const auto rows = [&](auto& spline) {
 	for (int n = 1; n <= 130; n++)
 	{
 		WarpedRow row;
@@ -100,6 +103,25 @@ int main()
 			check(std::fabs(out[i] - spline.compute(point)) < 2e-2f, "sample " + std::to_string(i) + " of a row of " + std::to_string(n));
 		}
 	}
+	};
+	rows(four);
+	rows(six);
+
+	//The six go through the picture's own values, to its very edges, and between them follow it closer.
+	double through = 0, worst_four = 0, worst_six = 0;
+	for (int r = 1; r < 178; r++)
+		for (int c = 1; c < 198; c++)
+		{
+			Point2D at((float)c, (float)r), between(c + 0.5f, r + 0.3f);
+			through = std::max(through, (double)std::fabs(six.compute(at) - picture.eg_mat(r, c)));
+			if (c < 12 || r < 12 || c > 186 || r > 166) continue;
+			const double real = 120 + 90 * std::sin(0.31 * between.x + 0.2) * std::cos(0.27 * between.y);
+			worst_four = std::max(worst_four, std::fabs(four.compute(between) - real));
+			worst_six = std::max(worst_six, std::fabs(six.compute(between) - real));
+		}
+	std::printf("through the samples to %.1e; between them %.4f with four, %.5f with six\n", through, worst_four, worst_six);
+	check(through < 1e-3, "the six do not go through the samples");
+	check(worst_six < worst_four / 10, "the six are no closer than the four");
 
 	std::vector<float> along(33), out(33);
 	for (int i = 0; i < 33; i++) along[i] = (float)(i - 16);
@@ -111,7 +133,7 @@ int main()
 	for (int k = 0; k < 400000; k++)
 	{
 		row.x[0] = 90.f + 1e-6f * k;
-		spline.sampleRow(row, along.data(), 33, nullptr, out.data());
+		six.sampleRow(row, along.data(), 33, nullptr, out.data());
 		used += zeroMeanNorm(out.data(), nullptr, 33, 33);
 	}
 	std::printf("a row of 33: %.0f ns (%g)\n", std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - from).count() / 400000, used);

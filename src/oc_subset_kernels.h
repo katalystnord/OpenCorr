@@ -18,7 +18,7 @@
 #define _SUBSET_KERNELS_H_
 
 //The loops over the samples of a subset, on plain arrays so that several samples are taken
-//at a time. Nearly all of the solvers' time is spent here and in BicubicBspline::sampleRow()
+//at a time. Nearly all of the solvers' time is spent here and in QuinticBspline::sampleRow()
 //and TricubicBspline::sampleRow().
 
 //Compiled twice: for any x86-64, and for one with AVX2 and FMA, which takes eight at a time.

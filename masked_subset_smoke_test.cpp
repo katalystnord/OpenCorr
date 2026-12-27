@@ -35,7 +35,7 @@
     same point unmasked is rejected, which proves the case is the right one.
  7. ICLM2D1, ICLM2D2, NR2D1 and SimplexMatch2D, each beside a moving hole:
     masked at the far-field level where unmasked is pulled off, the far field
-    bit-identical, the floor, blind to the bit to what shows through the hole,
+    bit-identical, the floor, all but blind to what shows through the hole,
     and masked pixels carried off the target not rejecting the point.
  8. Both new statuses are described and count as failures.
  9. Uncertainty2D: sigma over the valid pixels only (larger beside the hole
@@ -43,7 +43,14 @@
  10. FFTCC2D: a masked starting guess finds the specimen's movement where the
     unmasked one locks onto the static background.
  Plus: the masked mean and norm on a lopsided 3 x 5 subset by hand, and a swap of
- what shows through the hole, which must change nothing beside it.
+ what shows through the hole, which must change next to nothing beside it.
+
+ Until 2026-12-28 that was nothing at all, to the bit. QuinticBspline reads a filtered
+ picture, where a pixel draws a little on those farther off: with another background,
+ brighter by 30 and flatter, points beside the hole move by 0.0013 px at most (0.0024 with
+ second-order subsets). It is still the better bargain: the same points were 0.004 px off
+ with four samples, and are 0.001 to 0.002 off now. A pull-in of 3 px instead of 2 would
+ halve that again and cost a row of points.
 
  Written red first (2026-10-11), against stubs: 35 checks failed. NEGATIVE
  CHECKS, 28 mutations, each caught by the case named unless said: the first
@@ -512,8 +519,7 @@ int main()
 	cout << endl << "=== what shows through the hole takes no part ===" << endl;
 	{
 		//the same specimen and motion, a different background behind the hole, of another
-		//brightness and contrast; masked, every figure beside the hole must stay put. To the
-		//bit, measured: nothing a masked subset reads reaches into the hole once pulled in.
+		//brightness and contrast; masked, every figure beside the hole must all but stay put.
 		//The one exception is sigma's NOISE estimate, which is taken once over the whole
 		//reference image and so does see the hole (0.5 per cent here, 3 on a stretched
 		//speckle); it is divided out, leaving the subset's own gradient energy.
@@ -546,9 +552,9 @@ int main()
 			ds = max(ds, fabs((a[i].result.sigma / noise_a) / (b[i].result.sigma / noise_b) - 1.f));
 			db = max(db, fabs(a[i].result.beta / b[i].result.beta - 1.f));
 		}
-		check("displacement, to the bit", du == 0.f, to_string(du) + " px apart");
-		check("correlation, to the bit", dz == 0.f, to_string(dz) + " apart");
-		check("match conditioning, to the bit", db == 0.f, to_string(db) + " apart");
+		check("displacement, nearly", du < 0.002f, to_string(du) + " px apart");
+		check("correlation, nearly", dz < 5e-5f, to_string(dz) + " apart");
+		check("match conditioning, nearly", db < 2e-3f, to_string(db) + " apart");
 		check("noise floor, once the whole-image noise estimate is divided out", ds < 1.0e-4f,
 			to_string(100.f * ds) + " per cent apart");
 	}
@@ -708,8 +714,8 @@ int main()
 				dz = max(dz, fabs(a[i].result.zncc - b[i].result.zncc));
 				all_solved = all_solved && a[i].result.zncc > 0.f && b[i].result.zncc > 0.f;
 			}
-			check(name + ": a different background behind the hole changes nothing beside it, to the bit",
-				all_solved && du == 0.f && dz == 0.f, to_string(du) + " px, " + to_string(dz) + " apart");
+			check(name + ": a different background behind the hole changes next to nothing beside it",
+				all_solved && du < 0.004f && dz < 5e-5f, to_string(du) + " px, " + to_string(dz) + " apart");
 
 			//masked pixels carried off the target do not reject the point
 			solver.setImages(ref, tar_shift);

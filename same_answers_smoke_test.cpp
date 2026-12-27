@@ -2,6 +2,9 @@
  Holds every solver to the answers it gave on 2026-12-26, before its code was
  restructured: same_answers.csv, written by this program from commit c4fa742.
 
+ Recorded anew on 2026-12-28, when photographs came to be read with QuinticBspline: every
+ answer in the plane moved, by 0.007 px (rms) for first-order subsets on this photograph.
+
  WHY THIS EXISTS. The other solver tests ask whether an answer is right to within
  what the fixture allows. A change of shape inside a solver can pass all of them
  and still move every measurement by a little, or refuse other points than before.

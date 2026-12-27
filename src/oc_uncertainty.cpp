@@ -155,7 +155,7 @@ namespace opencorr
 			tar_interp.reset();
 		}
 
-		tar_interp = std::make_unique<BicubicBspline>(*tar_img);
+		tar_interp = std::make_unique<QuinticBspline>(*tar_img);
 		tar_interp->prepare();
 	}
 

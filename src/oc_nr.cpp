@@ -144,7 +144,7 @@ namespace opencorr
 		{
 			tar_interp.reset();
 		}
-		tar_interp = std::make_unique<BicubicBspline>(*tar_img);
+		tar_interp = std::make_unique<QuinticBspline>(*tar_img);
 		tar_interp->prepare();
 
 		//create interpolation coefficient table of gradient along x
@@ -155,7 +155,7 @@ namespace opencorr
 		{
 			tar_interp_x.reset();
 		}
-		tar_interp_x = std::make_unique<BicubicBspline>(gradient_img);
+		tar_interp_x = std::make_unique<QuinticBspline>(gradient_img);
 		tar_interp_x->prepare();
 
 		//create interpolation coefficient table of gradient along y
@@ -165,7 +165,7 @@ namespace opencorr
 		{
 			tar_interp_y.reset();
 		}
-		tar_interp_y = std::make_unique<BicubicBspline>(gradient_img);
+		tar_interp_y = std::make_unique<QuinticBspline>(gradient_img);
 		tar_interp_y->prepare();
 	}
 
