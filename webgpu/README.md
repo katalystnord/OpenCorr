@@ -139,9 +139,12 @@ Both shaders, unchanged, against the CPU engine, where the correlation is above 
 That is where both took the same number of steps. One step more or less, at 1114 of the 210,749, differs by up to 3.3e-4 px.
 A sample point moved by 0.002 voxels, on purpose, is noticed.
 
-On the software driver photographs are now slower than the CPU engine, 0.15 s against 0.08 and 3.5 against 1.3: the CPU
-engine has become faster since the first comparison. For photographs the software driver is for
-testing, not for a user without a card.
+The software driver against the CPU engine, both on the same 24 threads and one after the other, the computer
+having other work (210,749 points, solving and reliability): 4.8 to 5.0 s against 1.2 to 1.4. The shader's safety
+checks turned off changed nothing. Without the engine's AVX2 loops, as on Windows today, the engine takes 1.5 to
+1.6 s. The same sums written in plain numpy, on one core, are about a hundred times slower than the software driver:
+where numpy is what one has, that driver is the better way, and here it is not, the engine being compiled,
+threaded and taking a row at a time already.
 
     cmake -S . -B build/webgpu -DWGPU_NATIVE_INCLUDE_DIR=<unpacked>/include
     build/webgpu/icgn_webgpu build/webgpu/small webgpu/icgn2d1.wgsl software <unpacked>/lib/libwgpu_native.so
