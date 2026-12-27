@@ -10,6 +10,7 @@ and give them faster, on any GPU? Nothing in `src/` depends on it.
 - `icgn3d1.wgsl`, `icgn3d_reference.cpp`, `icgn3d_webgpu.py`: the same for volumes
   (*Volumes* below).
 - `device.py`: opening a device and handing it work in pieces.
+- `device.h`, `device.cpp`, `icgn_webgpu.cpp`: the same from C++ (*From C++* below).
 - `compare.sh`: all of it. `webgpu/compare.sh` uses Mesa's software driver and
   never opens the graphics card; `webgpu/compare.sh radeon` uses the device whose
   name holds that.
@@ -118,3 +119,22 @@ Hessian in another's place, the last row left out, a sample outside the volume k
 
 Points are handed over in a random order, so that a stretch of refused points cannot make
 the next piece too long for a card that also draws a desktop.
+
+## From C++ (2026-12-27, software driver only)
+
+A C++ program reaches a device through **wgpu-native** (v29.0.1.1, MIT or Apache-2.0): one library of 9 MB
+that needs nothing but the C library, published ready-built for Linux, Windows and macOS. `device.cpp` looks
+for it when a device is asked for and does not link to it, so a program without it, or on a computer without
+a device, says why and uses the CPU engine.
+
+`icgn2d1.wgsl`, unchanged, against the CPU engine: status differs at 0 of 9845 points and at 4 of 210749;
+where the correlation is above 0.9 the movement agrees within 1.6e-4 and 3.3e-4 px.
+
+On the software driver it is now slower than the CPU engine, 0.15 s against 0.08 and 3.5 against 1.3: the CPU
+engine has become faster since the first comparison. For photographs the software driver is for
+testing, not for a user without a card.
+
+    cmake -S . -B build/webgpu -DWGPU_NATIVE_INCLUDE_DIR=<unpacked>/include
+    build/webgpu/icgn_webgpu build/webgpu/small webgpu/icgn2d1.wgsl software <unpacked>/lib/libwgpu_native.so
+
+Not tried: a graphics card from C++, Windows, macOS, and the volume shader from C++.

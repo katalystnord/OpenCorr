@@ -118,6 +118,14 @@ if(OPENCORR_BUILD_WEBGPU_REFERENCE)
     target_link_libraries(icgn3d_reference PRIVATE opencorr)
 endif()
 
+# The shader run from C++. Needs the headers of wgpu-native, never its library: that is looked for when it runs.
+set(WGPU_NATIVE_INCLUDE_DIR "" CACHE PATH "Folder holding webgpu/webgpu.h and webgpu/wgpu.h of wgpu-native")
+if(WGPU_NATIVE_INCLUDE_DIR)
+    add_executable(icgn_webgpu webgpu/device.cpp webgpu/icgn_webgpu.cpp)
+    target_include_directories(icgn_webgpu PRIVATE ${WGPU_NATIVE_INCLUDE_DIR})
+    target_link_libraries(icgn_webgpu PRIVATE ${CMAKE_DL_LIBS})
+endif()
+
 option(OPENCORR_BUILD_SMOKE_TEST "Build local build-verification smoke tests (*_smoke_test.cpp)" OFF)
 if(OPENCORR_BUILD_SMOKE_TEST)
     # Registered with CTest, not merely built. Built-but-unregistered tests have
