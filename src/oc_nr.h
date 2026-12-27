@@ -65,6 +65,7 @@ namespace opencorr
 
 	public:
 		NR2D1(int subset_radius_x, int subset_radius_y, float conv_criterion, float stop_condition, int thread_number);
+		void setSubset(int radius_x, int radius_y) override; //the buffers follow
 		~NR2D1();
 
 		void prepare(); //calculate gradient maps and interpolation coefficient tables of tar image and gradients

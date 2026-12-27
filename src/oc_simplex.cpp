@@ -259,6 +259,12 @@ namespace opencorr
 		delta_translation = 1.f;
 		delta_shape = 0.01f;
 
+		setSubset(subset_radius_x, subset_radius_y);
+	}
+
+	void SimplexMatch2D::setSubset(int radius_x, int radius_y)
+	{
+		DIC::setSubset(radius_x, radius_y);
 		instance_pool.resize(thread_number);
 #pragma omp parallel for
 		for (int i = 0; i < thread_number; i++)
@@ -304,13 +310,15 @@ namespace opencorr
 		prepareTar();
 	}
 
+	static const float kNoMatch = 1e10f; //the cost of a warp that cannot be judged
+
 	float SimplexMatch2D::znssd(SimplexMatch2D_* instance, float ref_mean_norm, const std::vector<float>& p, int subset_rx, int subset_ry, bool masked)
 	{
 		Deformation2D1 deformation(p[0], p[1], p[2], p[3], p[4], p[5]);
 
 		if (!sampleWarped(*instance->tar_subset, *tar_interp, deformation, masked ? instance->ref_subset.get() : nullptr))
 		{
-			return 1e10f; //a very poor match, not a NaN
+			return kNoMatch; //a very poor match, not a NaN
 		}
 
 		float tar_mean_norm = masked
@@ -318,7 +326,7 @@ namespace opencorr
 			: instance->tar_subset->zeroMeanNorm();
 		if (tar_mean_norm <= 0.f)
 		{
-			return 1e10f; //degenerate warped subset (e.g. warped outside the image): treat as a very poor match, not a NaN
+			return kNoMatch; //degenerate warped subset (e.g. warped outside the image): treat as a very poor match, not a NaN
 		}
 
 		Eigen::MatrixXf error_img = instance->tar_subset->eg_mat * (ref_mean_norm / tar_mean_norm) - instance->ref_subset->eg_mat;
@@ -400,7 +408,12 @@ namespace opencorr
 		//a genuinely-solved low-quality match, and a caller filtering on
 		//STATUS_MAX_ITERATIONS_REACHED (as it validly can for every other solver) would never
 		//see one from SimplexMatch2D
-		if (!converged)
+		if (znssd_final >= kNoMatch)
+		{
+			//no vertex ever fell on the picture: alike, they count as settled
+			poi->result.zncc = (float)STATUS_INVALID_SUBSET_OR_GUESS;
+		}
+		else if (!converged)
 		{
 			poi->result.zncc = (float)STATUS_MAX_ITERATIONS_REACHED;
 		}

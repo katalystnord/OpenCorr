@@ -68,10 +68,13 @@ namespace opencorr
 
 	FFTCC2D::FFTCC2D(int subset_radius_x, int subset_radius_y, int thread_number)
 	{
-		this->subset_radius_x = subset_radius_x;
-		this->subset_radius_y = subset_radius_y;
 		this->thread_number = thread_number;
+		setSubset(subset_radius_x, subset_radius_y);
+	}
 
+	void FFTCC2D::setSubset(int radius_x, int radius_y)
+	{
+		DIC::setSubset(radius_x, radius_y);
 		instance_pool.assign(thread_number, FFTCCBuffers({ 2 * subset_radius_y, 2 * subset_radius_x }));
 	}
 
@@ -237,6 +240,12 @@ namespace opencorr
 		this->subset_radius_z = subset_radius_z;
 		this->thread_number = thread_number;
 
+		setSubset(subset_radius_x, subset_radius_y, subset_radius_z);
+	}
+
+	void FFTCC3D::setSubset(int radius_x, int radius_y, int radius_z)
+	{
+		DVC::setSubset(radius_x, radius_y, radius_z);
 		instance_pool.assign(thread_number, FFTCCBuffers({ 2 * subset_radius_z, 2 * subset_radius_y, 2 * subset_radius_x }));
 	}
 

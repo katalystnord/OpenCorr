@@ -113,6 +113,7 @@ namespace opencorr
 
 	public:
 		SimplexMatch2D(int subset_radius_x, int subset_radius_y, int thread_number);
+		void setSubset(int radius_x, int radius_y) override; //the buffers follow
 		~SimplexMatch2D();
 
 		void setIteration(int max_iterations, float tolerance);

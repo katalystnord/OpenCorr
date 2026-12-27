@@ -87,6 +87,12 @@ namespace opencorr
 		this->stop_condition = stop_condition;
 		this->thread_number = thread_number;
 
+		setSubset(subset_radius_x, subset_radius_y);
+	}
+
+	void NR2D1::setSubset(int radius_x, int radius_y)
+	{
+		DIC::setSubset(radius_x, radius_y);
 		instance_pool.resize(thread_number);
 #pragma omp parallel for
 		for (int i = 0; i < thread_number; i++)

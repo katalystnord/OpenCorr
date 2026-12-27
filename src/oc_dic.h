@@ -125,7 +125,7 @@ namespace opencorr
 		virtual ~DIC() = default;
 
 		void setImages(Image2D& ref_img, Image2D& tar_img);
-		void setSubset(int radius_x, int radius_y);
+		virtual void setSubset(int radius_x, int radius_y);
 		void setSelfAdaptive(bool is_self_adaptive); //select if the subset is automatically set or manually set
 
 		//Correlate only over the pixels `mask` keeps (issue #19). Not owned, like the images;
@@ -171,7 +171,7 @@ namespace opencorr
 		virtual ~DVC() = default;
 
 		void setImages(Image3D& ref_img, Image3D& tar_img);
-		void setSubset(int radius_x, int radius_y, int radius_z);
+		virtual void setSubset(int radius_x, int radius_y, int radius_z);
 
 		//Correlate only over the voxels `mask` keeps, as DIC::setValidPixels() does for a
 		//photograph: not owned, and a cube it does not touch is computed exactly as without
