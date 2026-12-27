@@ -130,6 +130,35 @@ namespace opencorr
 		this->approximation = approximation;
 	}
 
+	template <typename POI>
+	std::vector<uint32_t> Strain::neighborsOf(const POI& poi, const std::vector<POI>& poi_queue)
+	{
+		const Point3D place(poi.x, poi.y, 0.f);
+		std::vector<uint32_t> found = getInstance(omp_get_thread_num())->around(place, subregion_radius, neighbor_number_min);
+		if (valid_pixels == nullptr)
+		{
+			return found;
+		}
+		const int reach = (int)std::ceil(subregion_radius), side = 2 * reach + 1;
+		const int left = (int)poi.x - reach, top = (int)poi.y - reach;
+		Eigen::MatrixXf same_ground;
+		if (valid_pixels->fillWeight((int)poi.x, (int)poi.y, reach, reach, same_ground) == side * side)
+		{
+			return found;
+		}
+		found.erase(std::remove_if(found.begin(), found.end(), [&](uint32_t i)
+			{
+				const int c = (int)poi_queue[i].x - left, r = (int)poi_queue[i].y - top;
+				return c < 0 || r < 0 || c >= side || r >= side || same_ground(r, c) == 0.f;
+			}), found.end());
+		return found;
+	}
+
+	void Strain::setValidPixels(const ValidPixelMask2D* mask)
+	{
+		valid_pixels = mask;
+	}
+
 	void Strain::prepare(std::vector<POI2D>& poi_queue)
 	{
 		//one tree, which every thread reads through a searcher of its own
@@ -178,15 +207,11 @@ namespace opencorr
 
 	void Strain::compute(POI2D* poi, std::vector<POI2D>& poi_queue)
 	{
-		//get instance of NearestNeighbor according to thread id
-		NearestNeighbor* neighbor_search = getInstance(omp_get_thread_num());
-
-		//3D point for approximation of nearest neighbors
-		Point3D current_point(poi->x, poi->y, 0.f);
+		const Point3D current_point(poi->x, poi->y, 0.f);
 
 		//the points of the subregion that correlated well enough to fit
 		std::vector<POI2D> pois_fit;
-		for (const uint32_t i : neighbor_search->around(current_point, subregion_radius, neighbor_number_min))
+		for (const uint32_t i : neighborsOf(*poi, poi_queue))
 		{
 			if (poi_queue[i].result.zncc >= zncc_threshold)
 			{
@@ -241,15 +266,11 @@ namespace opencorr
 			return;
 		}
 
-		//get instance of NearestNeighbor according to thread id
-		NearestNeighbor* neighbor_search = getInstance(omp_get_thread_num());
-
-		//3D point for approximation of nearest neighbors
-		Point3D current_point(poi->x, poi->y, 0.f);
+		const Point3D current_point(poi->x, poi->y, 0.f);
 
 		//POI queue for displacment field fitting
 		std::vector<POI2DS> pois_fit;
-		for (const uint32_t i : neighbor_search->around(current_point, subregion_radius, neighbor_number_min))
+		for (const uint32_t i : neighborsOf(*poi, poi_queue))
 		{
 			const POI2DS& neighbor = poi_queue[i];
 			if (neighbor.result.r1r2_zncc >= zncc_threshold

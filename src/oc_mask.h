@@ -56,7 +56,8 @@ namespace opencorr
 
 		//⚑ What a subset may correlate over is not every valid pixel in it but those CONNECTED
 		//to its center, within the subset: across a crack or a thin cut lies the specimen
-		//too, and it moves another way. Connected along a side, not over a corner. Where the
+		//too, and it moves another way. Connected along a side, not over a corner,
+		//and not around outside the picture. Where the
 		//center is itself not valid, the valid pixel nearest to it stands for it.
 		//
 		//How many those are in the (2*radius_x + 1) x (2*radius_y + 1) subset centred on

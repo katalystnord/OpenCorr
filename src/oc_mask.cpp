@@ -155,7 +155,9 @@ namespace opencorr
 			const int beside[4][2] = { { r - 1, c }, { r + 1, c }, { r, c - 1 }, { r, c + 1 } };
 			for (const auto& at : beside)
 			{
-				if (at[0] >= 0 && at[1] >= 0 && at[0] < rows && at[1] < cols && weight(at[0], at[1]) == 1.f)
+				const int x = center_x + at[1] - radius_x, y = center_y + at[0] - radius_y;
+				if (at[0] >= 0 && at[1] >= 0 && at[0] < rows && at[1] < cols && weight(at[0], at[1]) == 1.f
+					&& x >= 0 && y >= 0 && x < width && y < height)
 				{
 					weight(at[0], at[1]) = 2.f;
 					reached.push_back(at[1] * rows + at[0]);
