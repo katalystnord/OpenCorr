@@ -177,7 +177,7 @@ static void solve2D(Answers& all, int step)
 		run("NR2D1", s);
 	}
 	{
-		//its own cap of 200 steps falls just before most points settle, where rounding decides
+		//its own cap was 200 steps, just before most points settle, where rounding decides
 		SimplexMatch2D s(RX, RY, 4);
 		s.setIteration(1000, 1e-6f);
 		run("SimplexMatch2D", s);

@@ -254,7 +254,7 @@ namespace opencorr
 		this->thread_number = thread_number;
 
 		self_adaptive = false;
-		max_iterations = 200;
+		max_iterations = 1000;
 		tolerance = 1e-6f;
 		delta_translation = 1.f;
 		delta_shape = 0.01f;
