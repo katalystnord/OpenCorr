@@ -986,6 +986,14 @@ int main()
 
 		//4 px above the cut: the subset holds 23 rows of its own side, pulled in, and 9 of the other
 		check("only its own side is counted", sides.validCount(87, 94, 16, 16) == 33 * 18, to_string(sides.validCount(87, 94, 16, 16)));
+		//A row of worn speckles divides nothing, and the crack still does.
+		ValidPixelMask2D worn(sides);
+		Eigen::Array<uint8_t, Eigen::Dynamic, Eigen::Dynamic> gone = Eigen::Array<uint8_t, Eigen::Dynamic, Eigen::Dynamic>::Zero(kHeight, kWidth);
+		gone.row(88).setOnes();
+		gone.row(100).setOnes();
+		worn.leaveOut(gone);
+		check("what is left out divides nothing", worn.validCount(87, 94, 16, 16) == 33 * 17 && !worn.isValid(87, 88)
+			&& worn.isValid(87, 87) && worn.validCount(87, 60, 16, 16) == 33 * 33, to_string(worn.validCount(87, 94, 16, 16)));
 		//A center in the cut itself belongs to the side nearer to it.
 		Eigen::MatrixXf weight;
 		sides.fillWeight(87, 98, 16, 16, weight);

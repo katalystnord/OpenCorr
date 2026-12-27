@@ -51,6 +51,10 @@ namespace opencorr
 		int width, height;
 		int pull_in;
 
+		//Leaves out further pixels, height x width, where not 0: worn speckles, or a glint. They
+		//are not pulled back from, and ⚑ they divide nothing: the specimen goes on underneath.
+		void leaveOut(const Eigen::Array<uint8_t, Eigen::Dynamic, Eigen::Dynamic>& pixels);
+
 		//after pull-in; true outside the image
 		bool isValid(int x, int y) const;
 
@@ -73,6 +77,9 @@ namespace opencorr
 
 	private:
 		Eigen::Array<uint8_t, Eigen::Dynamic, Eigen::Dynamic> valid; //height x width, 1 = valid
+		Eigen::Array<uint8_t, Eigen::Dynamic, Eigen::Dynamic> left_out; //the same, 1 = left out; empty for none
+		bool isGround(int x, int y) const; //as isValid(), before anything was left out
+		int withoutLeftOut(int left, int top, int count, Eigen::MatrixXf& weight) const; //returns what remains of `count`
 	};
 
 	//The same for a volume: which voxels of the REFERENCE a cube may correlate over. What is

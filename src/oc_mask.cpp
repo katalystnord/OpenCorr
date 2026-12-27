@@ -77,7 +77,25 @@ namespace opencorr
 		valid = 1 - invalid;
 	}
 
+	void ValidPixelMask2D::leaveOut(const Eigen::Array<uint8_t, Eigen::Dynamic, Eigen::Dynamic>& pixels)
+	{
+		if (pixels.rows() != height || pixels.cols() != width)
+		{
+			throw std::string("ValidPixelMask2D: a value is needed for each pixel of the image");
+		}
+		if (left_out.size() == 0)
+		{
+			left_out.setZero(height, width);
+		}
+		left_out = (left_out != 0 || pixels != 0).cast<uint8_t>();
+	}
+
 	bool ValidPixelMask2D::isValid(int x, int y) const
+	{
+		return isGround(x, y) && (left_out.size() == 0 || x < 0 || y < 0 || x >= width || y >= height || left_out(y, x) == 0);
+	}
+
+	bool ValidPixelMask2D::isGround(int x, int y) const
 	{
 		if (x < 0 || y < 0 || x >= width || y >= height)
 		{
@@ -119,14 +137,18 @@ namespace opencorr
 		{
 			for (int r = 0; r < rows; r++)
 			{
-				const bool ok = isValid(center_x + c - radius_x, center_y + r - radius_y);
+				const bool ok = isGround(center_x + c - radius_x, center_y + r - radius_y);
 				weight(r, c) = ok ? 1.f : 0.f;
 				count += ok ? 1 : 0;
 			}
 		}
-		if (count == 0 || count == rows * cols)
+		if (count == 0)
 		{
-			return count;
+			return 0;
+		}
+		if (count == rows * cols)
+		{
+			return withoutLeftOut(center_x - radius_x, center_y - radius_y, count, weight);
 		}
 
 		int start = radius_x * rows + radius_y; //counted down the columns, as the matrix is kept
@@ -165,12 +187,32 @@ namespace opencorr
 			}
 		}
 		weight = (weight.array() == 2.f).cast<float>();
-		return (int)reached.size();
+		return withoutLeftOut(center_x - radius_x, center_y - radius_y, (int)reached.size(), weight);
+	}
+
+	int ValidPixelMask2D::withoutLeftOut(int left, int top, int count, Eigen::MatrixXf& weight) const
+	{
+		if (left_out.size() == 0)
+		{
+			return count;
+		}
+		for (int c = 0; c < weight.cols(); c++)
+		{
+			for (int r = 0; r < weight.rows(); r++)
+			{
+				if (weight(r, c) != 0.f && !isValid(left + c, top + r))
+				{
+					weight(r, c) = 0.f;
+					count--;
+				}
+			}
+		}
+		return count;
 	}
 
 	int ValidPixelMask2D::invalidCount() const
 	{
-		return (int)(valid == 0).count();
+		return (int)(left_out.size() == 0 ? (valid == 0).count() : (valid == 0 || left_out != 0).count());
 	}
 
 
