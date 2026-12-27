@@ -14,8 +14,10 @@
 
 #pragma once
 
-#ifndef  _IO_H_
-#define  _IO_H_
+//Not _IO_H_ like the others: that is the name <io.h> of Windows goes by, and whichever of
+//the two came second was left out.
+#ifndef _OPENCORR_IO_H_
+#define _OPENCORR_IO_H_
 
 #include "oc_calibration.h"
 #include "oc_poi.h"
