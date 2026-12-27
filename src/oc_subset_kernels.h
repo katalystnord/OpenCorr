@@ -21,18 +21,32 @@
 //at a time. Nearly all of the solvers' time is spent here and in BicubicBspline::sampleRow()
 //and TricubicBspline::sampleRow().
 
-//Compiled twice where the compiler and the system can choose when the program is loaded:
-//for any x86-64, and for one with AVX2 and FMA, which takes eight at a time. The last
-//digits differ between the two. Not with the address sanitizer, which is not ready yet when
-//that choice is made.
-#if defined(__x86_64__) && defined(__linux__) && __GNUC__ >= 12 && !defined(__clang__) && !defined(__SANITIZE_ADDRESS__)
-#define OPENCORR_WIDE __attribute__((target_clones("arch=x86-64-v3", "default")))
+//Compiled twice: for any x86-64, and for one with AVX2 and FMA, which takes eight at a time.
+//Which of the two is asked of the processor when the program runs. The last digits differ
+//between them. OPENCORR_BODY is the loop itself, OPENCORR_WIDE the second copy of it, and a
+//function that is called picks by wideLoops().
+#if (defined(__x86_64__) || defined(__amd64__)) && (defined(__GNUC__) || defined(__clang__)) && !defined(OPENCORR_NO_WIDE)
+#define OPENCORR_HAS_WIDE 1
+#define OPENCORR_WIDE __attribute__((target("avx2,fma")))
+#define OPENCORR_BODY inline __attribute__((always_inline))
 #else
+#define OPENCORR_HAS_WIDE 0
 #define OPENCORR_WIDE
+#define OPENCORR_BODY inline
 #endif
 
 namespace opencorr
 {
+	inline bool wideLoops()
+	{
+#if OPENCORR_HAS_WIDE
+		static const bool wide = __builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma");
+		return wide;
+#else
+		return false;
+#endif
+	}
+
 	//sum[k] = the sum of p * q * x^k over a row of n, for k from 0 to `degree`, 4 at most
 	void rowMoments(const float* p, const float* q, const float* x, int n, int degree, float sum[]);
 

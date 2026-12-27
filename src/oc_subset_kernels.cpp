@@ -18,7 +18,7 @@
 
 namespace opencorr
 {
-	OPENCORR_WIDE void rowMoments(const float* p, const float* q, const float* x, int n, int degree, float sum[])
+	static OPENCORR_BODY void rowMomentsBody(const float* p, const float* q, const float* x, int n, int degree, float sum[])
 	{
 		float s0 = 0.f, s1 = 0.f, s2 = 0.f, s3 = 0.f, s4 = 0.f;
 		if (degree == 1)
@@ -59,7 +59,18 @@ namespace opencorr
 		for (int k = 0; k <= degree; k++) sum[k] = all[k];
 	}
 
-	OPENCORR_WIDE float zeroMeanNorm(float* samples, const float* weight, int size, int valid)
+	OPENCORR_WIDE static void rowMomentsWide(const float* p, const float* q, const float* x, int n, int degree, float sum[])
+	{
+		rowMomentsBody(p, q, x, n, degree, sum);
+	}
+
+	void rowMoments(const float* p, const float* q, const float* x, int n, int degree, float sum[])
+	{
+		if (wideLoops()) rowMomentsWide(p, q, x, n, degree, sum);
+		else rowMomentsBody(p, q, x, n, degree, sum);
+	}
+
+	static OPENCORR_BODY float zeroMeanNormBody(float* samples, const float* weight, int size, int valid)
 	{
 		float mean = 0.f, squares = 0.f;
 		if (weight == nullptr)
@@ -89,7 +100,17 @@ namespace opencorr
 		return std::sqrt(squares);
 	}
 
-	OPENCORR_WIDE float subtractScaled(float* samples, float scale, const float* other, int size)
+	OPENCORR_WIDE static float zeroMeanNormWide(float* samples, const float* weight, int size, int valid)
+	{
+		return zeroMeanNormBody(samples, weight, size, valid);
+	}
+
+	float zeroMeanNorm(float* samples, const float* weight, int size, int valid)
+	{
+		return wideLoops() ? zeroMeanNormWide(samples, weight, size, valid) : zeroMeanNormBody(samples, weight, size, valid);
+	}
+
+	static OPENCORR_BODY float subtractScaledBody(float* samples, float scale, const float* other, int size)
 	{
 		float squares = 0.f;
 #pragma omp simd reduction(+:squares)
@@ -99,6 +120,16 @@ namespace opencorr
 			squares += samples[i] * samples[i];
 		}
 		return squares;
+	}
+
+	OPENCORR_WIDE static float subtractScaledWide(float* samples, float scale, const float* other, int size)
+	{
+		return subtractScaledBody(samples, scale, other, size);
+	}
+
+	float subtractScaled(float* samples, float scale, const float* other, int size)
+	{
+		return wideLoops() ? subtractScaledWide(samples, scale, other, size) : subtractScaledBody(samples, scale, other, size);
 	}
 
 }//namespace opencorr

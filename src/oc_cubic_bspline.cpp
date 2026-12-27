@@ -102,7 +102,7 @@ namespace opencorr
 	//Neighboring samples mostly fall between neighboring pixels, so along such a run every
 	//weight and every pixel is the next in memory, and they are taken eight at a time.
 	//A run ends where the subset's stretch or turn skips a pixel.
-	OPENCORR_WIDE bool BicubicBspline::sampleRow(const WarpedRow& row, const float* along, int n, const float* weight, float* out) const
+	static OPENCORR_BODY bool sampleRow2DBody(const float* samples, int width, int height, const WarpedRow& row, const float* along, int n, const float* weight, float* out)
 	{
 		const float right = (float)(width - 2), bottom = (float)(height - 2);
 		const size_t line = width;
@@ -144,7 +144,7 @@ namespace opencorr
 			{
 				for (to = from + 1; to < m && column[to] == column[to - 1] + 1 && above[to] == above[from]; to++);
 				const int length = to - from;
-				const float* const s = samples.data() + (above[from] - 1) * line + column[from] - 1;
+				const float* const s = samples + (above[from] - 1) * line + column[from] - 1;
 				const float* const middle = s + line + 1;
 				const float *x0 = wx[0] + from, *x1 = wx[1] + from, *x2 = wx[2] + from, *x3 = wx[3] + from;
 				float* const o = out + from;
@@ -187,6 +187,16 @@ namespace opencorr
 		return true;
 	}
 
+	OPENCORR_WIDE static bool sampleRow2DWide(const float* samples, int width, int height, const WarpedRow& row, const float* along, int n, const float* weight, float* out)
+	{
+		return sampleRow2DBody(samples, width, height, row, along, n, weight, out);
+	}
+
+	bool BicubicBspline::sampleRow(const WarpedRow& row, const float* along, int n, const float* weight, float* out) const
+	{
+		return wideLoops() ? sampleRow2DWide(samples.data(), width, height, row, along, n, weight, out) : sampleRow2DBody(samples.data(), width, height, row, along, n, weight, out);
+	}
+
 	//tricubic B-spline interpolation
 	TricubicBspline::TricubicBspline(Image3D& image)
 		: coefficient(nullptr)
@@ -219,7 +229,7 @@ namespace opencorr
 
 	//Filters along the lines, each of `n` values and `stride` after the one before: line i of
 	//`out` from the seven lines on either side of line i of `in`, the outermost repeated.
-	OPENCORR_WIDE static void prefilterLines(const float* in, size_t stride, int lines, int n, const float* factor, float* out)
+	static OPENCORR_BODY void prefilterLinesBody(const float* in, size_t stride, int lines, int n, const float* factor, float* out)
 	{
 		for (int i = 0; i < lines; i++, out += n)
 		{
@@ -235,6 +245,17 @@ namespace opencorr
 				for (int k = 0; k < n; k++) out[k] += f * (before[k] + after[k]);
 			}
 		}
+	}
+
+	OPENCORR_WIDE static void prefilterLinesWide(const float* in, size_t stride, int lines, int n, const float* factor, float* out)
+	{
+		prefilterLinesBody(in, stride, lines, n, factor, out);
+	}
+
+	static void prefilterLines(const float* in, size_t stride, int lines, int n, const float* factor, float* out)
+	{
+		if (wideLoops()) prefilterLinesWide(in, stride, lines, n, factor, out);
+		else prefilterLinesBody(in, stride, lines, n, factor, out);
 	}
 
 	//Filtered in place, a plane at a time: a second volume to filter into would be the most
@@ -340,7 +361,7 @@ namespace opencorr
 	}
 
 	//as BicubicBspline's
-	OPENCORR_WIDE bool TricubicBspline::sampleRow(const WarpedRow& row, const float* along, int n, const float* weight, float* out) const
+	static OPENCORR_BODY bool sampleRow3DBody(const float* coefficients, int dim_x, int dim_y, int dim_z, const WarpedRow& row, const float* along, int n, const float* weight, float* out)
 	{
 		const float right = (float)(dim_x - 2), bottom = (float)(dim_y - 2), back = (float)(dim_z - 2);
 		const size_t line = dim_x, slice = line * dim_y;
@@ -385,7 +406,7 @@ namespace opencorr
 			{
 				for (to = from + 1; to < m && column[to] == column[to - 1] + 1 && above[to] == above[from] && before[to] == before[from]; to++);
 				const int length = to - from;
-				const float* const s = coefficient[0][0] + (before[from] - 1) * slice + (above[from] - 1) * line + column[from] - 1;
+				const float* const s = coefficients + (before[from] - 1) * slice + (above[from] - 1) * line + column[from] - 1;
 				if (length < SHORT)
 				{
 					for (int i = from; i < to; i++)
@@ -430,6 +451,16 @@ namespace opencorr
 			}
 		}
 		return true;
+	}
+
+	OPENCORR_WIDE static bool sampleRow3DWide(const float* coefficients, int dim_x, int dim_y, int dim_z, const WarpedRow& row, const float* along, int n, const float* weight, float* out)
+	{
+		return sampleRow3DBody(coefficients, dim_x, dim_y, dim_z, row, along, n, weight, out);
+	}
+
+	bool TricubicBspline::sampleRow(const WarpedRow& row, const float* along, int n, const float* weight, float* out) const
+	{
+		return wideLoops() ? sampleRow3DWide(coefficient[0][0], dim_x, dim_y, dim_z, row, along, n, weight, out) : sampleRow3DBody(coefficient[0][0], dim_x, dim_y, dim_z, row, along, n, weight, out);
 	}
 
 }//namespace opencorr
