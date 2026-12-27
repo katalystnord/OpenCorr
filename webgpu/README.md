@@ -127,14 +127,23 @@ that needs nothing but the C library, published ready-built for Linux, Windows a
 for it when a device is asked for and does not link to it, so a program without it, or on a computer without
 a device, says why and uses the CPU engine.
 
-`icgn2d1.wgsl`, unchanged, against the CPU engine: status differs at 0 of 9845 points and at 4 of 210749;
-where the correlation is above 0.9 the movement agrees within 1.6e-4 and 3.3e-4 px.
+Both shaders, unchanged, against the CPU engine, where the correlation is above 0.9:
 
-On the software driver it is now slower than the CPU engine, 0.15 s against 0.08 and 3.5 against 1.3: the CPU
+| | points | status differs | movement apart, at most |
+|---|---|---|---|
+| photographs | 9845 | 0 | 3.6e-5 px |
+| photographs, large | 210,749 | 4 | 2.6e-4 px |
+| volume, made | 1500 | 0 | 5.7e-5 voxels |
+| volume, the foam | 1000 | 0 | 2.8e-5 voxels |
+
+That is where both took the same number of steps. One step more or less, at 1114 of the 210,749, differs by up to 3.3e-4 px.
+A sample point moved by 0.002 voxels, on purpose, is noticed.
+
+On the software driver photographs are now slower than the CPU engine, 0.15 s against 0.08 and 3.5 against 1.3: the CPU
 engine has become faster since the first comparison. For photographs the software driver is for
 testing, not for a user without a card.
 
     cmake -S . -B build/webgpu -DWGPU_NATIVE_INCLUDE_DIR=<unpacked>/include
     build/webgpu/icgn_webgpu build/webgpu/small webgpu/icgn2d1.wgsl software <unpacked>/lib/libwgpu_native.so
 
-Not tried: a graphics card from C++, Windows, macOS, and the volume shader from C++.
+Not tried: a graphics card from C++, Windows and macOS.

@@ -1,8 +1,11 @@
 /*
- * Runs icgn2d1.wgsl from C++ on the points icgn_reference wrote, and says how far its answers are from the CPU
- * engine's. icgn_webgpu.py asks more of the shader; this asks whether C++ can reach a device at all.
+ * Runs icgn2d1.wgsl or icgn3d1.wgsl from C++ on the points icgn_reference or icgn3d_reference wrote, and says how
+ * far the answers are from the CPU engine's. The two programs in Python ask more of the shaders; this asks whether
+ * C++ gets the same from a device.
  *
- *   icgn_webgpu folder icgn2d1.wgsl [device] [library]     device: "software" unless named
+ *   icgn_webgpu folder shader.wgsl [device] [library] [points]
+ *
+ * device: "software" unless named. points: as many of them, picked at random; all unless given.
  */
 #include "device.h"
 
@@ -10,8 +13,11 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <iterator>
+#include <numeric>
+#include <random>
 
 using namespace opencorr;
 
@@ -35,55 +41,91 @@ static double number(const std::string& json, const std::string& key)
 	return at == std::string::npos ? 0.0 : std::stod(json.substr(at + key.size() + 3));
 }
 
-struct Params
+struct Params //of icgn2d1.wgsl
 {
 	int32_t width, height, rx, ry;
 	uint32_t first, count, iterations, reliability;
 	float criterion, noise, perturbation, pad;
 };
 
+struct VolumeParams //of icgn3d1.wgsl
+{
+	int32_t nx, ny, nz;
+	uint32_t iterations;
+	int32_t rx, ry, rz;
+	float criterion;
+	uint32_t first, count, pad0, pad1;
+};
+
 int main(int argc, char** argv)
 {
 	if (argc < 3)
 	{
-		std::fprintf(stderr, "icgn_webgpu folder icgn2d1.wgsl [device] [library]\n");
+		std::fprintf(stderr, "icgn_webgpu folder shader.wgsl [device] [library] [points]\n");
 		return 2;
 	}
 	const std::string folder = std::string(argv[1]) + "/", json = contents(folder + "run.json");
+	const bool volume = number(json, "nz") > 0;
+	const size_t each = volume ? 18 : 16, zncc = volume ? 15 : 8, step = zncc + 1; //numbers to a point, and where
+	const std::vector<size_t> moves = volume ? std::vector<size_t>{ 3, 7, 11 } : std::vector<size_t>{ 2, 5 };
 	const std::vector<float> reference = floats(folder + "reference.f32"), target = floats(folder + "target.f32"),
-		guess = floats(folder + "guess.f32"), want = floats(folder + "answer.f32");
-	const uint32_t count = uint32_t(number(json, "points"));
-	if (count == 0 || guess.size() != 16u * count || want.size() != guess.size())
+		all = floats(folder + "guess.f32"), want = floats(folder + "answer.f32");
+	const size_t points = size_t(number(json, "points"));
+	if (points == 0 || all.size() != each * points || want.size() != all.size())
 	{
-		std::fprintf(stderr, "%s holds no run of icgn_reference\n", argv[1]);
+		std::fprintf(stderr, "%s holds no run of icgn_reference or icgn3d_reference\n", argv[1]);
 		return 2;
 	}
+	//In a random order: a refused point costs next to nothing, and after a stretch of them the next piece would be
+	//far too long.
+	std::vector<uint32_t> order(points);
+	std::iota(order.begin(), order.end(), 0u);
+	std::shuffle(order.begin(), order.end(), std::mt19937(1));
+	if (argc > 5)
+		order.resize(std::max<size_t>(1, std::min(points, size_t(std::atol(argv[5])))));
+	const uint32_t count = uint32_t(order.size());
+	std::vector<float> guess(each * count);
+	for (uint32_t i = 0; i < count; i++)
+		std::copy_n(&all[each * order[i]], each, &guess[each * i]);
+
+	Params flat{};
+	flat.width = int(number(json, "width"));
+	flat.height = int(number(json, "height"));
+	flat.rx = flat.ry = int(number(json, "radius"));
+	flat.iterations = uint32_t(number(json, "iterations"));
+	flat.reliability = 1;
+	flat.criterion = float(number(json, "criterion"));
+	flat.noise = float(number(json, "noise"));
+	flat.perturbation = float(number(json, "perturbation"));
+	VolumeParams solid{};
+	solid.nx = int(number(json, "nx"));
+	solid.ny = int(number(json, "ny"));
+	solid.nz = int(number(json, "nz"));
+	solid.rx = solid.ry = solid.rz = flat.rx;
+	solid.iterations = flat.iterations;
+	solid.criterion = flat.criterion;
+	const auto params_for = [&](uint32_t first, uint32_t n) -> const void* {
+		flat.first = solid.first = first;
+		flat.count = solid.count = n;
+		return volume ? static_cast<const void*>(&solid) : &flat;
+	};
 
 	std::string why;
 	const auto device = ComputeDevice::open(argc > 3 ? argv[3] : "software", why, argc > 4 ? argv[4] : "");
-	if (!device || !device->prepare(contents(argv[2]), sizeof(Params), why))
+	if (!device || !device->prepare(contents(argv[2]), volume ? sizeof solid : sizeof flat, why))
 	{
 		std::fprintf(stderr, "%s\n", why.c_str());
 		return 1;
 	}
-	Params params{};
-	params.width = int(number(json, "width"));
-	params.height = int(number(json, "height"));
-	params.rx = params.ry = int(number(json, "radius"));
-	params.iterations = uint32_t(number(json, "iterations"));
-	params.reliability = 1;
-	params.criterion = float(number(json, "criterion"));
-	params.noise = float(number(json, "noise"));
-	params.perturbation = float(number(json, "perturbation"));
 	const auto bytes = [](const std::vector<float>& v) { return ComputeDevice::Buffer{ v.data(), v.size() * sizeof(float) }; };
-
 	std::vector<float> got(guess.size());
 	double best = 1e9;
-	for (int i = 0; i < 4; i++) //the first also compiles
+	for (int i = 0; i < 2; i++) //the first also compiles
 	{
 		const auto start = std::chrono::steady_clock::now();
-		if (!device->run({ bytes(reference), bytes(target), bytes(guess) }, got.data(), count, 64, 1024,
-			[&](uint32_t first, uint32_t n) { params.first = first; params.count = n; return &params; }, why))
+		//photographs: a point to an invocation, 64 to a workgroup; volumes: a workgroup to a point
+		if (!device->run({ bytes(reference), bytes(target), bytes(guess) }, got.data(), count, volume ? 1 : 64,
+			volume ? 16 : 1024, params_for, why))
 		{
 			std::fprintf(stderr, "%s\n", why.c_str());
 			return 1;
@@ -91,25 +133,39 @@ int main(int argc, char** argv)
 		best = std::min(best, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
 	}
 
-	int differ = 0, good = 0;
-	double move = 0, correlation = 0;
+	uint32_t differ = 0, good = 0, steps = 0;
+	double move = 0, step_move = 0, correlation = 0;
 	for (uint32_t i = 0; i < count; i++)
 	{
-		const float* g = &got[16 * i], * w = &want[16 * i];
-		if (std::min(g[8], 0.f) != std::min(w[8], 0.f))
+		const float* g = &got[each * i], * w = &want[each * order[i]];
+		if (std::min(g[zncc], 0.f) != std::min(w[zncc], 0.f))
 			differ++;
-		else if (w[8] >= 0.9f)
+		else if (w[zncc] >= 0.9f)
 		{
 			good++;
-			move = std::max(move, std::hypot(double(g[2]) - w[2], double(g[5]) - w[5]));
-			correlation = std::max(correlation, std::abs(double(g[8]) - w[8]));
+			double squares = 0;
+			for (size_t at : moves)
+				squares += (double(g[at]) - w[at]) * (double(g[at]) - w[at]);
+			//a step that rounding puts on the other side of the stopping rule is one more or one less, and is
+			//no longer than the rule
+			if (g[step] != w[step])
+			{
+				steps++;
+				step_move = std::max(step_move, std::sqrt(squares));
+				continue;
+			}
+			move = std::max(move, std::sqrt(squares));
+			correlation = std::max(correlation, std::abs(double(g[zncc]) - w[zncc]));
 		}
 	}
-	std::printf("%s: %u points, status differs at %d; of %d above 0.9 the movement differs by %.1e px at most, "
-		"the correlation by %.1e\n", device->name().c_str(), count, differ, good, move, correlation);
-	std::printf("%.3f s, copying included; the CPU engine %.3f s; longest piece %.0f ms\n", best,
-		number(json, "solve_s") + number(json, "reliability_s"), 1000 * device->longestPiece());
-	const bool agrees = good > 0 && differ <= int(count / 1000) && move < 1e-3 && correlation < 1e-4;
-	std::puts(agrees ? "AGREES with the CPU engine" : "DOES NOT AGREE with the CPU engine");
+	std::printf("%s: %u of %zu points, status differs at %u\n", device->name().c_str(), count, points, differ);
+	std::printf("%u above 0.9, of which %u took another number of steps and differ by %.1e at most; the others' movement differs by %.1e %s at "
+		"most, the correlation by %.1e\n", good, steps, step_move, move, volume ? "voxels" : "px", correlation);
+	std::printf("%.3f s, copying included; longest piece %.0f ms", best, 1000 * device->longestPiece());
+	if (count == points)
+		std::printf("; the CPU engine %.3f s", number(json, "solve_s") + number(json, "reliability_s"));
+	const bool agrees = good > 0 && differ <= count / 1000 && move < 1e-3 && correlation < 1e-4
+		&& step_move < 1.5 * flat.criterion;
+	std::puts(agrees ? "\nAGREES with the CPU engine" : "\nDOES NOT AGREE with the CPU engine");
 	return agrees ? 0 : 1;
 }
