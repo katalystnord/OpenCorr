@@ -49,6 +49,8 @@
     with four samples along each direction, and were off by up to 0.014 px, all the same way, without any noise.
     On a pattern of its own: the dots above have edges a quarter of a pixel wide, finer
     than pixels can hold, and no way of reading them is right.
+17. EpipolarSearch with one camera above the other. The epipolar line stands upright, and
+    its slope against x was divided by zero: no point was found.
 */
 
 #include <algorithm>
@@ -685,6 +687,31 @@ int main()
 			worst = std::max({ worst, std::fabs(x / q.size()), std::fabs(y / q.size()) });
 		}
 		check(worst < 0.004, "16. moved by a part of a pixel, on average at worst " + std::to_string(worst) + " px off");
+	}
+
+	//--- 17. one camera above the other, straight and a little to the side ---
+	for (float side : { 0.f, -4.f })
+	{
+		Image2D tar = render(W, H, scene, W, H, shifted(0.1 * side, -5));
+		CameraIntrinsics in{};
+		in.fx = in.fy = 1000;
+		in.cx = in.cy = 150;
+		CameraExtrinsics here{}, there{};
+		there.tx = side;
+		there.ty = -50;
+		Calibration upper(in, here), lower(in, there);
+		upper.prepare(H, W);
+		lower.prepare(H, W);
+		EpipolarSearch search(upper, lower, 2);
+		search.setImages(ref, tar);
+		search.setSearch(10, 2);
+		search.setParallax(Point2D(0.f, -11.f)); //6 px wrong, which the search is for
+		search.createICGN(12, 12, 0.05f, 5);
+		search.prepare();
+		POI2D p(150, 150);
+		search.compute(&p);
+		check(std::fabs(p.deformation.u - 0.1 * side) < 0.1 && std::fabs(p.deformation.v + 5) < 0.1 && p.result.zncc > 0.9f,
+			"17. one camera above the other: " + std::to_string(p.deformation.u) + ", " + std::to_string(p.deformation.v));
 	}
 
 	printf("%d failure(s)\n", failures);

@@ -43,11 +43,7 @@ namespace opencorr
 
 	void NR2D1_::release(std::unique_ptr<NR2D1_>& instance)
 	{
-		if (instance->sd_img != nullptr)
-		{
-			delete3D(instance->sd_img);
-		}
-
+		delete3D(instance->sd_img);
 		instance->ref_subset.reset();
 		instance->tar_subset.reset();
 	}

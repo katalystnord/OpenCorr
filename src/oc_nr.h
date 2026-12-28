@@ -42,7 +42,12 @@ namespace opencorr
 		//wide vector unit, while operator new guarantees only 16 bytes. See the
 		//fuller note in oc_icgn.h.
 		EIGEN_MAKE_ALIGNED_OPERATOR_NEW
-		float*** sd_img; //steepest descent image
+		float*** sd_img = nullptr; //steepest descent image
+
+		NR2D1_() = default;
+		NR2D1_(const NR2D1_&) = delete;
+		NR2D1_& operator=(const NR2D1_&) = delete;
+		~NR2D1_() { delete3D(sd_img); }
 
 		static std::unique_ptr<NR2D1_> allocate(int subset_radius_x, int subset_radius_y);
 		static void release(std::unique_ptr<NR2D1_>& instance);

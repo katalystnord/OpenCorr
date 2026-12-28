@@ -12,6 +12,7 @@
  * More information about OpenCorr can be found at https://www.opencorr.org/
  */
 
+#include <cmath>
 #include <omp.h>
 
 #include "oc_epipolar_search.h"
@@ -128,41 +129,36 @@ namespace opencorr
 
 		//get the projection of POI in the primary view on the epipolar line in the secondary view
 		Eigen::Vector3f view2_epipolar = fundamental_matrix * view1_vector;
-		float line_slope = -view2_epipolar(0) / view2_epipolar(1);
-		float line_intercept = -view2_epipolar(2) / view2_epipolar(1);
-		int x_view2 = (int)((line_slope * (poi->y + poi->deformation.v + parallax.y - line_intercept) + poi->x + poi->deformation.u + parallax.x) / (line_slope * line_slope + 1));
-		int y_view2 = (int)(line_slope * x_view2 + line_intercept);
+		//the trials go along whichever axis the line is nearer to: with one camera above the
+		//other it stands upright, and has no slope against x
+		const bool upright = std::fabs(view2_epipolar(1)) < std::fabs(view2_epipolar(0));
+		const int along = upright ? 1 : 0, across = 1 - along;
+		const float line_slope = -view2_epipolar(along) / view2_epipolar(across);
+		const float line_intercept = -view2_epipolar(2) / view2_epipolar(across);
+		const float near_point[2] = { poi->x + poi->deformation.u + parallax.x, poi->y + poi->deformation.v + parallax.y };
+		const int middle = (int)((line_slope * (near_point[across] - line_intercept) + near_point[along]) / (line_slope * line_slope + 1));
 
-		//get the center of searching region
+		//the center of the searched stretch, then the trials on either side of it
 		std::vector<POI2D> poi_candidates;
-		POI2D current_poi(poi->x, poi->y);
-		current_poi.deformation.u = x_view2 - poi->x;
-		current_poi.deformation.v = y_view2 - poi->y;
-		poi_candidates.push_back(current_poi);
-
-		//get the other trial locations in searching region
-		int x_trial, y_trial;
+		auto addTrial = [&](int trial, bool must_fit)
+		{
+			const int beside = (int)(line_slope * trial + line_intercept);
+			const int x = upright ? beside : trial, y = upright ? trial : beside;
+			if (must_fit && !(x - icgn1->subset_radius_x > 0 && x + icgn1->subset_radius_x < icgn1->tar_img->width - 1
+				&& y - icgn1->subset_radius_y > 0 && y + icgn1->subset_radius_y < icgn1->tar_img->height - 1))
+			{
+				return;
+			}
+			POI2D candidate(poi->x, poi->y);
+			candidate.deformation.u = x - poi->x;
+			candidate.deformation.v = y - poi->y;
+			poi_candidates.push_back(candidate);
+		};
+		addTrial(middle, false);
 		for (int i = search_step; i < search_radius; i += search_step)
 		{
-			x_trial = x_view2 + i;
-			y_trial = (int)(line_slope * x_trial + line_intercept);
-			current_poi.deformation.u = x_trial - poi->x;
-			current_poi.deformation.v = y_trial - poi->y;
-			if (x_trial - icgn1->subset_radius_x > 0 && x_trial + icgn1->subset_radius_x < icgn1->tar_img->width - 1
-				&& y_trial - icgn1->subset_radius_y > 0 && y_trial + icgn1->subset_radius_y < icgn1->tar_img->height - 1)
-			{
-				poi_candidates.push_back(current_poi);
-			}
-
-			x_trial = x_view2 - i;
-			y_trial = (int)(line_slope * x_trial + line_intercept);
-			current_poi.deformation.u = x_trial - poi->x;
-			current_poi.deformation.v = y_trial - poi->y;
-			if (x_trial - icgn1->subset_radius_x > 0 && x_trial + icgn1->subset_radius_x < icgn1->tar_img->width - 1
-				&& y_trial - icgn1->subset_radius_y > 0 && y_trial + icgn1->subset_radius_y < icgn1->tar_img->height - 1)
-			{
-				poi_candidates.push_back(current_poi);
-			}
+			addTrial(middle + i, true);
+			addTrial(middle - i, true);
 		}
 
 		//coarse check using ICGN1
