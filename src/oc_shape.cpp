@@ -27,26 +27,6 @@
 
 namespace opencorr
 {
-	namespace
-	{
-		//avoid M_PI: MSVC's <cmath> only defines it when _USE_MATH_DEFINES is set
-		//before the include, which nothing in this build sets (same fix as elsewhere
-		//in this fork, e.g. oc_uncertainty.cpp)
-		const float pi = (float)std::acos(-1.0);
-		const float two_pi = 2.f * pi;
-
-		//signed angle from vector 1 to vector 2, in (-pi, pi] -- ported from DICe::angle_2d()
-		float angle2D(float x1, float y1, float x2, float y2)
-		{
-			float theta1 = std::atan2(y1, x1);
-			float theta2 = std::atan2(y2, x2);
-			float dtheta = theta2 - theta1;
-			while (dtheta > pi) dtheta -= two_pi;
-			while (dtheta < -pi) dtheta += two_pi;
-			return dtheta;
-		}
-	}
-
 	std::vector<Point2D> Shape2D::getOwnedPixels() const
 	{
 		//Neither Circle2D nor Polygon2D's constructors bound how large a shape can be (only
@@ -107,45 +87,38 @@ namespace opencorr
 
 	bool Polygon2D::contains(int x, int y) const
 	{
-		//Check the boundary explicitly and first, with exact integer arithmetic (vertices and
-		//query points are both integers here, so this is exact, no floating-point tie-break
-		//involved). The winding-angle test below is only reliable for points strictly inside
-		//or outside: a point exactly on an edge lands on atan2's tie-break for the
-		//anti-parallel edge-vector pair at that edge, and different edges of the very same
-		//simple polygon can tie-break oppositely -- verified concretely: on an axis-aligned
-		//rectangle, a boundary point on one edge sums to ~0 (excluded) while a boundary point
-		//on another edge sums to ~2*pi (included), an inconsistency with no geometric meaning.
-		//Boundary points are classified as inside (a standard, deterministic convention).
-		for (int i = 0; i < num_vertices; i++)
+		if (x < min_x || x > max_x || y < min_y || y > max_y)
 		{
-			long long ex = vertex_x[i + 1] - vertex_x[i], ey = vertex_y[i + 1] - vertex_y[i];
-			long long len2 = ex * ex + ey * ey;
-			if (len2 == 0) continue; //degenerate (zero-length, e.g. a duplicated-consecutive
-				//vertex) edge carries no boundary information -- without this, cross and dot
-				//both collapse to 0 for EVERY query point, and 0>=0 && 0<=0 is unconditionally
-				//true, making contains() return true for any (x, y) whatsoever
-			long long px = x - vertex_x[i], py = y - vertex_y[i];
-			long long cross = ex * py - ey * px;
-			if (cross == 0)
-			{
-				//collinear with this edge's line -- inside iff also within the edge's span
-				long long dot = px * ex + py * ey;
-				if (dot >= 0 && dot <= len2) return true;
-			}
+			return false; //most pixels of a picture, and most of the time a mask took
 		}
 
-		//winding-angle test (DICe::Polygon::deactivate_pixels()): sum the signed angle
-		//subtended by each edge as seen from (x, y); the point is inside iff that sum's
-		//magnitude is (approximately) a full turn (pi here, since each edge contributes at
-		//most one traversal and the loop covers the polygon once -- ported as DICe has it)
-		float angle_sum = 0.f;
+		//In whole numbers, so exact. A pixel on an edge is inside. Any other is inside if the
+		//outline goes round it at all: the edges that cross its row to its right are counted,
+		//down as one and up as minus one. DICe adds up the angles of the edges instead, which
+		//gives the same answer, at an arctangent for each.
+		int turns = 0;
 		for (int i = 0; i < num_vertices; i++)
 		{
-			float dx1 = (float)(vertex_x[i] - x), dy1 = (float)(vertex_y[i] - y);
-			float dx2 = (float)(vertex_x[i + 1] - x), dy2 = (float)(vertex_y[i + 1] - y);
-			angle_sum += angle2D(dx1, dy1, dx2, dy2);
+			const int ax = vertex_x[i], ay = vertex_y[i], bx = vertex_x[i + 1], by = vertex_y[i + 1];
+			if ((y < ay && y < by) || (y > ay && y > by))
+			{
+				continue;
+			}
+			const long long cross = (long long)(bx - ax) * (y - ay) - (long long)(by - ay) * (x - ax);
+			if (cross == 0 && x >= std::min(ax, bx) && x <= std::max(ax, bx))
+			{
+				return true;
+			}
+			if (ay <= y && by > y)
+			{
+				turns += cross > 0;
+			}
+			else if (by <= y && ay > y)
+			{
+				turns -= cross < 0;
+			}
 		}
-		return std::fabs(angle_sum) >= pi;
+		return turns != 0;
 	}
 
 	int Polygon2D::getMinX() const { return min_x; }

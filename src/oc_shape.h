@@ -43,9 +43,8 @@ namespace opencorr
 	//built from one tells the 2D subset solvers (ICGN, IC-LM, NR, Simplex), FFTCC2D and
 	//Uncertainty2D which of a subset's pixels to correlate over.
 	//
-	//Point-in-polygon test is DICe's own method (a signed winding-angle sum around the
-	//polygon's edges, not the more common ray-casting test) -- ported as-is rather than
-	//substituted, since it's already a correct, standard technique.
+	//A pixel is inside a polygon when the outline goes round it, as in DICe; one on an edge
+	//is inside too. An outline that crosses itself holds every part it goes round.
 
 	class Shape2D
 	{
