@@ -47,6 +47,7 @@ namespace opencorr
 		uint64_t largestBuffer() const;
 
 		//One shader whose first binding is its parameters, then what hold() was given, then the points.
+		//Asked for the one it has, it does nothing.
 		bool prepare(const std::string& wgsl, size_t params_size, std::string& why);
 
 		struct Buffer

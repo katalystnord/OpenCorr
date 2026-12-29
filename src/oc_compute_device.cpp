@@ -130,7 +130,7 @@ namespace opencorr
 		size_t params_size = 0;
 		uint64_t largest = 0;
 		double longest = 0;
-		std::string name, error;
+		std::string name, error, shader;
 		std::vector<WGPUBuffer> held;
 		std::vector<size_t> sizes;
 		uint32_t piece = FIRST_PIECE; //workgroups at a time
@@ -274,10 +274,14 @@ namespace opencorr
 	bool ComputeDevice::prepare(const std::string& wgsl, size_t params_size, std::string& why)
 	{
 		Parts& p = *parts;
+		//compiling takes longer than many a queue of points
+		if (p.pipeline && p.error.empty() && wgsl == p.shader && params_size == p.params_size)
+			return true;
 		p.error.clear();
 		if (p.pipeline)
 			p.f->ComputePipelineRelease(p.pipeline);
 		p.pipeline = nullptr;
+		p.shader = wgsl;
 		p.params_size = params_size;
 		p.piece = FIRST_PIECE;
 		WGPUShaderSourceWGSL source{};
