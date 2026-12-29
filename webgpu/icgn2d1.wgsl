@@ -2,11 +2,10 @@
 // (src/oc_uncertainty.cpp) for one point per invocation. The CPU code is the
 // reference: same guards, same status codes, same stopping rule.
 //
-// Two things are computed differently, to the same result:
+// Two things to know, the second computed differently, to the same result:
 //
-// - The interpolator's 16 coefficients per pixel are a fixed linear function of
-//   the 4 x 4 pixels around it, so they are folded into the weights and the
-//   plain image is sampled: 4 bytes a pixel instead of 64, for the same 16 reads.
+// - The target is QuinticBspline::filtered(), so filtering it stays with the CPU:
+//   rows of width + 4, two more than the image at every edge.
 // - The warped subset is not stored. Mean, norm, cost and gradient come from
 //   sums gathered in one pass over it. Values are summed by row first and with
 //   the reference mean taken off, which keeps single precision honest.
@@ -42,12 +41,14 @@ fn finite(x: f32) -> bool {
     return (bitcast<u32>(x) & 0x7f800000u) != 0x7f800000u;
 }
 
-// BC_MATRIX of oc_cubic_bspline.h as weights on the four pixels.
-fn weights(t: f32) -> vec4<f32> {
-    let c3 = vec4<f32>(-144.0, 384.0, -384.0, 144.0) / 336.0;
-    let c2 = vec4<f32>(342.0, -702.0, 450.0, -90.0) / 336.0;
-    let c1 = vec4<f32>(-198.0, -18.0, 270.0, -54.0) / 336.0;
-    return ((c3 * t + c2) * t + c1) * t + vec4<f32>(0.0, 1.0, 0.0, 0.0);
+// quinticWeights() of oc_cubic_bspline.h: the first three of the six, the others
+// being these for 1 - t in reverse.
+fn weights(t: f32) -> vec3<f32> {
+    let a = 1.0 - t;
+    let t2 = t * t;
+    return vec3<f32>(a * a * a * a * a,
+                     26.0 + t * (-50.0 + t * (20.0 + t * (20.0 + t * (-20.0 + 5.0 * t)))),
+                     66.0 + t2 * (-60.0 + t2 * (30.0 - 10.0 * t))) / 120.0;
 }
 
 fn inside(x: f32, y: f32) -> bool {
@@ -57,16 +58,23 @@ fn inside(x: f32, y: f32) -> bool {
 fn sample(x: f32, y: f32) -> f32 {
     let fx = floor(x);
     let fy = floor(y);
-    let wx = weights(x - fx);
-    let wy = weights(y - fy);
-    var at = (i32(fy) - 1) * params.width + i32(fx) - 1;
-    var rows: vec4<f32>;
-    for (var i = 0; i < 4; i++) {
-        rows[i] = dot(wx, vec4<f32>(target_image[at], target_image[at + 1],
-                                    target_image[at + 2], target_image[at + 3]));
-        at += params.width;
+    let x0 = weights(x - fx);
+    let x1 = weights(1.0 - (x - fx));
+    let y0 = weights(y - fy);
+    let y1 = weights(1.0 - (y - fy));
+    var down = array<f32, 6>(y0.x, y0.y, y0.z, y1.z, y1.y, y1.x);
+    let line = params.width + 4;
+    var at = i32(fy) * line + i32(fx);
+    // counted from the one just before the place, as on the CPU
+    let middle = target_image[at + 2 * line + 2];
+    var value = 0.0;
+    for (var i = 0; i < 6; i++) {
+        value += down[i]
+            * (dot(x0, vec3<f32>(target_image[at], target_image[at + 1], target_image[at + 2]) - middle)
+             + dot(x1, vec3<f32>(target_image[at + 5], target_image[at + 4], target_image[at + 3]) - middle));
+        at += line;
     }
-    return dot(wy, rows);
+    return middle + value;
 }
 
 // A displacement field: p.x + p.y * x + p.z * y in each direction.

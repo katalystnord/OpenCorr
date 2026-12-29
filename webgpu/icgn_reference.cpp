@@ -126,20 +126,20 @@ int main(int argc, char** argv)
 	Gradient2D4 gradient(ref_img);
 	gradient.getGradientX();
 	gradient.getGradientY();
-	std::vector<float> reference, target;
+	std::vector<float> reference;
 	reference.reserve((size_t)width * height * 4);
-	target.reserve((size_t)width * height);
 	for (int r = 0; r < height; r++)
 	{
 		for (int c = 0; c < width; c++)
 		{
 			const float pixel[4] = { ref_img.eg_mat(r, c), gradient.gradient_x(r, c), gradient.gradient_y(r, c), 0.f };
 			reference.insert(reference.end(), pixel, pixel + 4);
-			target.push_back(tar_img.eg_mat(r, c));
 		}
 	}
 	write(out + "reference.f32", reference);
-	write(out + "target.f32", target);
+	QuinticBspline spline(tar_img);
+	spline.prepare();
+	write(out + "target.f32", spline.filtered());
 
 	FILE* file = std::fopen((out + "run.json").c_str(), "w");
 	std::fprintf(file, "{\"width\": %d, \"height\": %d, \"radius\": %d, \"points\": %zu, \"threads\": %d,\n"

@@ -76,11 +76,16 @@ int main(int argc, char** argv)
 		std::fprintf(stderr, "%s holds no run of icgn_reference or icgn3d_reference\n", argv[1]);
 		return 2;
 	}
-	//In a random order: a refused point costs next to nothing, and after a stretch of them the next piece would be
-	//far too long.
-	std::vector<uint32_t> order(points);
-	std::iota(order.begin(), order.end(), 0u);
-	std::shuffle(order.begin(), order.end(), std::mt19937(1));
+	//Shuffled: a refused point costs next to nothing, and after a stretch of them the next piece would be far too long.
+	//But 64 neighbors at a time, since they read the same pixels: shuffled one by one, photographs took a card ten
+	//times as long.
+	const size_t lot = 64;
+	std::vector<uint32_t> lots((points + lot - 1) / lot), order;
+	std::iota(lots.begin(), lots.end(), 0u);
+	std::shuffle(lots.begin(), lots.end(), std::mt19937(1));
+	for (uint32_t l : lots)
+		for (size_t i = l * lot; i < std::min(points, (l + 1) * lot); i++)
+			order.push_back(uint32_t(i));
 	if (argc > 5)
 		order.resize(std::max<size_t>(1, std::min(points, size_t(std::atol(argv[5])))));
 	const uint32_t count = uint32_t(order.size());

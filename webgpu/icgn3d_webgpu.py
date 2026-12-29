@@ -28,9 +28,12 @@ run = json.loads((args.folder / 'run.json').read_text())
 arrays = {name: np.fromfile(args.folder / f'{name}.f32', np.float32)
           for name in ('reference', 'target', 'guess', 'answer')}
 count = run['points']
-# Handed over in a random order. A refused point costs next to nothing, so after a stretch
-# of them the next piece would be sized far too large; mixed, every piece costs the same.
-order = np.random.default_rng(1).permutation(count)
+# Shuffled. A refused point costs next to nothing, so after a stretch of them the next piece
+# would be sized far too large; mixed, every piece costs the same. But 64 neighbors at a time,
+# since they read the same voxels.
+lots = np.random.default_rng(1).permutation((count + 63) // 64)
+order = (lots[:, None] * 64 + np.arange(64)).ravel()
+order = order[order < count]
 arrays['guess'] = arrays['guess'].reshape(-1, 18)[order]
 adapter, device = gpu.open_device(args.device, max(a.nbytes for a in arrays.values()))
 shader = device.create_shader_module(

@@ -91,6 +91,8 @@ namespace opencorr
 		void setImage(Image2D& image); //set image to process
 
 		void prepare(); //takes the image's values as they are now
+		//what prepare() made, for a solver on another device: rows of width + 4, two more than the image at every edge
+		const std::vector<float>& filtered() const { return coefficients; }
 		float compute(Point2D& location) override; //within the same bounds as BicubicBspline's
 		bool sampleRow(const WarpedRow& row, const float* along, int n, const float* weight, float* out) const;
 	};

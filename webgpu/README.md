@@ -23,9 +23,9 @@ that a card shared with a desktop is never held for long.
 - For photographs, one point per invocation, not one per workgroup. There are tens of
   thousands of points, so there is no shortage of parallel work, and it needs no shared
   memory and no barriers. For volumes it is one per workgroup (*Volumes* below).
-- The plain image is sampled, not a table of 16 coefficients per pixel. They hold
-  the same information; the image takes a sixteenth of the memory, so the default
-  128 MiB buffer limit no longer stops at 2 megapixels.
+- No table of coefficients for each pixel. The filtered image of `QuinticBspline` is
+  sampled, one value a pixel (until 2026-12-29 the plain image, with the bicubic
+  spline the engine used then).
 - `wgpu` from Python, not Dawn from C++. What is being judged is the shader, and
   it is the same text in either.
 
@@ -117,7 +117,7 @@ step is within rounding of the stopping rule (0.000999 against 0.001), and diffe
 Broken on purpose, on the card, and noticed: one invocation's sums lost, a moment of the
 Hessian in another's place, the last row left out, a sample outside the volume kept.
 
-Points are handed over in a random order, so that a stretch of refused points cannot make
+Points are handed over shuffled (since 2026-12-29 in lots of 64 neighbors), so that a stretch of refused points cannot make
 the next piece too long for a card that also draws a desktop.
 
 ## From C++ (2026-12-27, software driver only)
@@ -149,4 +149,24 @@ threaded and taking a row at a time already.
     cmake -S . -B build/webgpu -DWGPU_NATIVE_INCLUDE_DIR=<unpacked>/include
     build/webgpu/icgn_webgpu build/webgpu/small webgpu/icgn2d1.wgsl software <unpacked>/lib/libwgpu_native.so
 
-Not tried: a graphics card from C++, Windows and macOS.
+### On a graphics card (2026-12-29)
+
+Radeon RX 9070 (RADV) from C++, against the CPU engine on 24 threads of an otherwise quiet computer. Copying
+included. Photographs are read with the quintic spline on both sides, solving and reliability.
+
+| | points | CPU | card | status differs | movement apart, at most |
+|---|---|---|---|---|---|
+| photographs | 9845 | 0.067 s | 0.02 s | 0 | 3.7e-5 px |
+| photographs, large | 210,749 | 1.28 s | 0.13 to 0.14 s | 37 | 2.8e-4 px |
+| volume, the foam | 50,540 | 14.4 s | 3.3 s | 0 | 7.5e-5 voxels |
+
+Where one side took another step the photographs differ by up to 3.9e-4 px, the foam by 8e-4 voxels. Those of the
+37 looked at had all used their 10 steps, one side just under the stopping rule and the other just over.
+
+**Shuffled one by one, photographs took ten times as long**, 0.8 s where 0.08 was enough: points worked on together
+must read the same pixels. The software driver could not show it. In lots of 64 the foam went from 5.8 s to 3.3 too.
+
+Broken on purpose, on the card, and noticed: the sample point moved by 0.002 px, one factor of the quintic weights
+off by a six-hundredth. The bicubic shader against today's engine is noticed as well, up to 0.05 px apart.
+
+Not tried: a graphics card of another maker, Windows and macOS.
