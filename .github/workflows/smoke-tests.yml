@@ -52,7 +52,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             ninja-build cmake g++ \
-            libopencv-dev libeigen3-dev libnanoflann-dev libomp-dev
+            libopencv-dev libeigen3-dev libnanoflann-dev libomp-dev \
+            mesa-vulkan-drivers unzip
 
       - name: Configure
         run: |
@@ -61,6 +62,13 @@ jobs:
 
       - name: Build
         run: cmake --build build
+
+      - name: Fetch wgpu-native
+        # For icgn_device_smoke_test, which runs on Mesa's software driver and is
+        # skipped without it.
+        run: |
+          tools/fetch-wgpu-native.sh linux-x86_64 "$RUNNER_TEMP/wgpu-native"
+          echo "OPENCORR_WGPU_NATIVE=$RUNNER_TEMP/wgpu-native/libwgpu_native.so" >> "$GITHUB_ENV"
 
       - name: Run the smoke tests
         run: ctest --test-dir build --output-on-failure
@@ -103,7 +111,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             ninja-build cmake g++ \
-            libopencv-dev libeigen3-dev libnanoflann-dev libomp-dev
+            libopencv-dev libeigen3-dev libnanoflann-dev libomp-dev \
+            mesa-vulkan-drivers unzip
 
       - name: Configure
         run: |
@@ -112,6 +121,13 @@ jobs:
 
       - name: Build
         run: cmake --build build-asan
+
+      - name: Fetch wgpu-native
+        # For icgn_device_smoke_test, which runs on Mesa's software driver and is
+        # skipped without it.
+        run: |
+          tools/fetch-wgpu-native.sh linux-x86_64 "$RUNNER_TEMP/wgpu-native"
+          echo "OPENCORR_WGPU_NATIVE=$RUNNER_TEMP/wgpu-native/libwgpu_native.so" >> "$GITHUB_ENV"
 
       - name: Run the smoke tests under the sanitizers
         # -fno-sanitize-recover is compiled in, so a diagnostic is a failure

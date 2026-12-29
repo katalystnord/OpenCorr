@@ -101,6 +101,13 @@ target_include_directories(opencorr PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/deps/pocketfft
 )
 
+# PRIVATE: headers only, for oc_compute_device.cpp. The library itself is looked for when a graphics
+# card is asked for and never linked.
+target_include_directories(opencorr PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/deps/wgpu-native
+)
+target_link_libraries(opencorr PRIVATE ${CMAKE_DL_LIBS})
+
 # PUBLIC, not PRIVATE: oc_cine.h only forward-declares hypercine::HyperCine so
 # normal consumers never need this, but a downstream consumer (SurView) reaching
 # for cine metadata Cine2D's minimal API doesn't expose (frame rate, trigger time,
@@ -139,6 +146,7 @@ if(OPENCORR_BUILD_SMOKE_TEST)
         # Several read example images by a path relative to the repository
         # root, so that is where they are run from regardless of build layout.
         set_tests_properties(${test_name} PROPERTIES
-            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+            SKIP_RETURN_CODE 77)
     endforeach()
 endif()

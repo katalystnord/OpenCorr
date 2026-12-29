@@ -126,6 +126,8 @@ namespace opencorr
 		void setImage(Image3D& image); //set image to process
 
 		void prepare();
+		//what prepare() made, x fastest and then y, for a solver on another device
+		const float* filtered() const { return coefficient[0][0]; }
 		float compute(Point3D& location);
 		bool sampleRow(const WarpedRow& row, const float* along, int n, const float* weight, float* out) const; //as in 2D
 	};
