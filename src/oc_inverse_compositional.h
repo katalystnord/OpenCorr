@@ -77,7 +77,7 @@ namespace opencorr
 		template <class Shape>
 		void solve(POI2D* poi, const Point2D& center_offset, const DampingParameter* damping);
 
-		std::unique_ptr<BicubicBspline> tar_interp;
+		std::unique_ptr<QuinticBspline> tar_interp;
 		std::unique_ptr<Gradient2D4> ref_gradient;
 		float conv_criterion; //convergence criterion: norm of maximum deformation increment in subset
 		float stop_condition; //stop condition: max iteration

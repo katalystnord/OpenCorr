@@ -74,7 +74,7 @@ namespace opencorr
 	class Uncertainty2D : public DIC
 	{
 	private:
-		std::unique_ptr<BicubicBspline> tar_interp; //interpolation for reconstructing perturbed target subsets
+		std::unique_ptr<QuinticBspline> tar_interp; //interpolation for reconstructing perturbed target subsets
 		std::unique_ptr<Gradient2D4> ref_gradient; //gradient of reference image, reused from the same formulation as ICGN2D1
 
 		float noise_std_dev; //Immerkaer noise-std-dev estimate of the reference image, computed once in prepare()
@@ -85,10 +85,11 @@ namespace opencorr
 
 		//ZNSSD of the given POI's subset under the given (possibly perturbed) deformation;
 		//ref_subset in the instance is assumed already filled and mean-normalized by the caller
-		float znssd(Uncertainty2D_* instance, POI2D* poi, float ref_mean_norm, Deformation2D1& deformation, int subset_rx, int subset_ry);
+		float znssd(Uncertainty2D_* instance, POI2D* poi, float ref_mean_norm, Deformation2D2& deformation, int subset_rx, int subset_ry);
 
 	public:
 		Uncertainty2D(int subset_radius_x, int subset_radius_y, int thread_number);
+		void setSubset(int radius_x, int radius_y) override; //the buffers follow
 		~Uncertainty2D();
 
 		float getPerturbation() const;

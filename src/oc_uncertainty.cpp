@@ -64,6 +64,12 @@ namespace opencorr
 		noise_std_dev = 0.f;
 		perturbation = 0.1f;
 
+		setSubset(subset_radius_x, subset_radius_y);
+	}
+
+	void Uncertainty2D::setSubset(int radius_x, int radius_y)
+	{
+		DIC::setSubset(radius_x, radius_y);
 		instance_pool.resize(thread_number);
 #pragma omp parallel for
 		for (int i = 0; i < thread_number; i++)
@@ -149,7 +155,7 @@ namespace opencorr
 			tar_interp.reset();
 		}
 
-		tar_interp = std::make_unique<BicubicBspline>(*tar_img);
+		tar_interp = std::make_unique<QuinticBspline>(*tar_img);
 		tar_interp->prepare();
 	}
 
@@ -159,7 +165,7 @@ namespace opencorr
 		prepareTar();
 	}
 
-	float Uncertainty2D::znssd(Uncertainty2D_* instance, POI2D* poi, float ref_mean_norm, Deformation2D1& deformation, int subset_rx, int subset_ry)
+	float Uncertainty2D::znssd(Uncertainty2D_* instance, POI2D* poi, float ref_mean_norm, Deformation2D2& deformation, int subset_rx, int subset_ry)
 	{
 		if (!sampleWarped(*instance->tar_subset, *tar_interp, deformation, instance->masked ? instance->ref_subset.get() : nullptr))
 		{
@@ -266,8 +272,14 @@ namespace opencorr
 
 		instance->tar_subset->center = (Point2D)*poi;
 
-		Deformation2D1 converged(poi->deformation.u, poi->deformation.ux, poi->deformation.uy,
-			poi->deformation.v, poi->deformation.vx, poi->deformation.vy);
+		//the answer as it was found, bend and all: without it the probe would stand beside
+		//the bottom of the cost, where one side can be nearly flat
+		const DeformationVector2D& d = poi->deformation;
+		Deformation2D2 converged(d.u, d.ux, d.uy, d.uxx, d.uxy, d.uyy, d.v, d.vx, d.vy, d.vxx, d.vxy, d.vyy);
+		auto probe = [&](Deformation2D2& moved, float u, float v, float turn)
+		{
+			moved.setDeformation(d.u + u, d.ux, d.uy - turn, d.uxx, d.uxy, d.uyy, d.v + v, d.vx + turn, d.vy, d.vxx, d.vxy, d.vyy);
+		};
 
 		float gamma_0 = znssd(instance.get(), poi, ref_mean_norm, converged, subset_rx, subset_ry);
 		if (std::isnan(gamma_0))
@@ -292,9 +304,9 @@ namespace opencorr
 		float dir_beta_u = 0.f, dir_beta_v = 0.f, dir_beta_theta = 0.f;
 		bool undefined = false;
 		{
-			Deformation2D1 plus(converged), minus(converged);
-			plus.setDeformation(converged.u + perturbation, converged.ux, converged.uy, converged.v, converged.vx, converged.vy);
-			minus.setDeformation(converged.u - perturbation, converged.ux, converged.uy, converged.v, converged.vx, converged.vy);
+			Deformation2D2 plus, minus;
+			probe(plus, perturbation, 0.f, 0.f);
+			probe(minus, -perturbation, 0.f, 0.f);
 			float gamma_p = znssd(instance.get(), poi, ref_mean_norm, plus, subset_rx, subset_ry);
 			float gamma_m = znssd(instance.get(), poi, ref_mean_norm, minus, subset_rx, subset_ry);
 			if (std::isnan(gamma_p) || std::isnan(gamma_m)
@@ -310,9 +322,9 @@ namespace opencorr
 			}
 		}
 		{
-			Deformation2D1 plus(converged), minus(converged);
-			plus.setDeformation(converged.u, converged.ux, converged.uy, converged.v + perturbation, converged.vx, converged.vy);
-			minus.setDeformation(converged.u, converged.ux, converged.uy, converged.v - perturbation, converged.vx, converged.vy);
+			Deformation2D2 plus, minus;
+			probe(plus, 0.f, perturbation, 0.f);
+			probe(minus, 0.f, -perturbation, 0.f);
 			float gamma_p = znssd(instance.get(), poi, ref_mean_norm, plus, subset_rx, subset_ry);
 			float gamma_m = znssd(instance.get(), poi, ref_mean_norm, minus, subset_rx, subset_ry);
 			if (std::isnan(gamma_p) || std::isnan(gamma_m)
@@ -330,9 +342,9 @@ namespace opencorr
 		{
 			//infinitesimal rotation: antisymmetric perturbation of the shear terms (uy, vx),
 			//holding u, v, and the symmetric (stretch) terms ux, vy fixed
-			Deformation2D1 plus(converged), minus(converged);
-			plus.setDeformation(converged.u, converged.ux, converged.uy - rotation_step, converged.v, converged.vx + rotation_step, converged.vy);
-			minus.setDeformation(converged.u, converged.ux, converged.uy + rotation_step, converged.v, converged.vx - rotation_step, converged.vy);
+			Deformation2D2 plus, minus;
+			probe(plus, 0.f, 0.f, rotation_step);
+			probe(minus, 0.f, 0.f, -rotation_step);
 			float gamma_p = znssd(instance.get(), poi, ref_mean_norm, plus, subset_rx, subset_ry);
 			float gamma_m = znssd(instance.get(), poi, ref_mean_norm, minus, subset_rx, subset_ry);
 			if (std::isnan(gamma_p) || std::isnan(gamma_m)

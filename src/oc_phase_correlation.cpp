@@ -101,7 +101,7 @@ namespace opencorr
 			const std::complex<float> b = buf_b[i];
 			float cross_r = a.real() * b.real() + a.imag() * b.imag();
 			float cross_i = a.imag() * b.real() - a.real() * b.imag();
-			float mag = std::sqrt(cross_r * cross_r + cross_i * cross_i);
+			const float mag = std::hypot(cross_r, cross_i); //squares of 16-bit values overflow
 			buf_result[i] = mag > 1e-10f ? std::complex<float>(cross_r / mag, cross_i / mag) : std::complex<float>();
 		}
 

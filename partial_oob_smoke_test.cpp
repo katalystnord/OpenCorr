@@ -14,7 +14,7 @@
  incoming deformation guess.
 
  Interpolation2D::compute() reports an out-of-range coordinate by returning
- BicubicBspline::OUT_OF_BOUNDS (-1.f), not NaN. Unguarded, those fabricated
+ QuinticBspline::OUT_OF_BOUNDS (-1.f), not NaN. Unguarded, those fabricated
  -1 values are averaged into the subset's own mean and norm and blended into
  the ZNSSD cost as if they were real pixel intensities.
 
@@ -81,7 +81,7 @@ int main()
 
 	//--- check 1: the geometry really is the *partial* case ---
 	cout << "=== Geometry: warped target subset must be partially, not wholly, out of bounds ===" << endl;
-	BicubicBspline probe(tar_img);
+	QuinticBspline probe(tar_img);
 	probe.prepare();
 
 	int oob_samples = 0, valid_samples = 0;
@@ -92,7 +92,7 @@ int main()
 			//identity shape function apart from the u guess, matching what ICGN2D1
 			//samples on its first iteration
 			Point2D sample(POI_X + x_local + GUESS_U, POI_Y + y_local);
-			if (probe.compute(sample) == BicubicBspline::OUT_OF_BOUNDS)
+			if (probe.compute(sample) == QuinticBspline::OUT_OF_BOUNDS)
 			{
 				oob_samples++;
 			}

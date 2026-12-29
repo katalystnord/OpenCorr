@@ -12,6 +12,8 @@
  * More information about OpenCorr can be found at https://www.opencorr.org/
  */
 
+#include <algorithm>
+#include <cmath>
 #include <omp.h>
 
 #include "oc_cubic_bspline.h"
@@ -102,10 +104,27 @@ namespace opencorr
 	//Neighboring samples mostly fall between neighboring pixels, so along such a run every
 	//weight and every pixel is the next in memory, and they are taken eight at a time.
 	//A run ends where the subset's stretch or turn skips a pixel.
-	OPENCORR_WIDE bool BicubicBspline::sampleRow(const WarpedRow& row, const float* along, int n, const float* weight, float* out) const
+	//`Weights` says how many samples a place is worked out from along each direction and what
+	//each counts; `samples` is where the place (0, 0) lies, `line` apart from one row to the next.
+	struct FourWeights
+	{
+		static const int N = 4;
+		static void at(float t, float (&w)[4])
+		{
+			w[0] = bicubicWeight0(t); w[1] = bicubicWeight1(t); w[2] = bicubicWeight2(t); w[3] = bicubicWeight3(t);
+		}
+	};
+	struct SixWeights
+	{
+		static const int N = 6;
+		static void at(float t, float (&w)[6]) { quinticWeights(t, w); }
+	};
+
+	template <class Weights>
+	static OPENCORR_BODY bool sampleRow2DBody(const float* samples, size_t line, int width, int height, const WarpedRow& row, const float* along, int n, const float* weight, float* out)
 	{
 		const float right = (float)(width - 2), bottom = (float)(height - 2);
-		const size_t line = width;
+		const int N = Weights::N, back = N / 2 - 1;
 		for (; n > 0; n -= PIECE, along += PIECE, out += PIECE)
 		{
 			const int m = n < PIECE ? n : PIECE;
@@ -129,51 +148,51 @@ namespace opencorr
 			}
 
 			int column[PIECE], above[PIECE];
-			float wx[4][PIECE], wy[4][PIECE];
+			float wx[N][PIECE], wy[N][PIECE];
 #pragma omp simd
 			for (int i = 0; i < m; i++)
 			{
 				column[i] = (int)x[i];
 				above[i] = (int)y[i];
 				const float tx = x[i] - column[i], ty = y[i] - above[i];
-				wx[0][i] = bicubicWeight0(tx); wx[1][i] = bicubicWeight1(tx); wx[2][i] = bicubicWeight2(tx); wx[3][i] = bicubicWeight3(tx);
-				wy[0][i] = bicubicWeight0(ty); wy[1][i] = bicubicWeight1(ty); wy[2][i] = bicubicWeight2(ty); wy[3][i] = bicubicWeight3(ty);
+				float a[N], c[N];
+				Weights::at(tx, a);
+				Weights::at(ty, c);
+				for (int k = 0; k < N; k++) { wx[k][i] = a[k]; wy[k][i] = c[k]; }
 			}
 
 			for (int from = 0, to; from < m; from = to)
 			{
 				for (to = from + 1; to < m && column[to] == column[to - 1] + 1 && above[to] == above[from]; to++);
 				const int length = to - from;
-				const float* const s = samples.data() + (above[from] - 1) * line + column[from] - 1;
-				const float* const middle = s + line + 1;
-				const float *x0 = wx[0] + from, *x1 = wx[1] + from, *x2 = wx[2] + from, *x3 = wx[3] + from;
+				const float* const s = samples + (above[from] - back) * (ptrdiff_t)line + column[from] - back;
+				const float* const middle = s + back * line + back;
 				float* const o = out + from;
 				if (length < SHORT)
 				{
 					for (int i = from; i < to; i++)
 					{
 						const float* const p = s + i - from;
-						const float w0 = wy[0][i], w1 = wy[1][i], w2 = wy[2][i], w3 = wy[3][i], here = p[line + 1];
-						float each[4];
-						for (int k = 0; k < 4; k++)
-						{
-							each[k] = w0 * (p[k] - here) + w1 * (p[k + line] - here)
-								+ w2 * (p[k + 2 * line] - here) + w3 * (p[k + 3 * line] - here);
-						}
-						out[i] = here + (wx[0][i] * each[0] + wx[1][i] * each[1] + wx[2][i] * each[2] + wx[3][i] * each[3]);
+						const float here = p[back * line + back];
+						float each[N] = { 0.f }, value = 0.f;
+						for (int l = 0; l < N; l++)
+							for (int k = 0; k < N; k++) each[k] += wy[l][i] * (p[k + l * line] - here);
+						for (int k = 0; k < N; k++) value += wx[k][i] * each[k];
+						out[i] = here + value;
 					}
 					continue;
 				}
 				float sum[PIECE] = { 0.f };
-				for (int k = 0; k < 4; k++)
+				for (int k = 0; k < N; k++)
 				{
 					const float* const p = s + k * line;
 					const float* const w = wy[k] + from;
 #pragma omp simd
 					for (int i = 0; i < length; i++)
 					{
-						sum[i] += w[i] * (x0[i] * (p[i] - middle[i]) + x1[i] * (p[i + 1] - middle[i])
-							+ x2[i] * (p[i + 2] - middle[i]) + x3[i] * (p[i + 3] - middle[i]));
+						float across = 0.f;
+						for (int j = 0; j < N; j++) across += wx[j][from + i] * (p[i + j] - middle[i]);
+						sum[i] += w[i] * across;
 					}
 				}
 				for (int i = 0; i < length; i++) o[i] = middle[i] + sum[i];
@@ -185,6 +204,157 @@ namespace opencorr
 			}
 		}
 		return true;
+	}
+
+	template <class Weights>
+	OPENCORR_WIDE static bool sampleRow2DWide(const float* samples, size_t line, int width, int height, const WarpedRow& row, const float* along, int n, const float* weight, float* out)
+	{
+		return sampleRow2DBody<Weights>(samples, line, width, height, row, along, n, weight, out);
+	}
+
+	bool BicubicBspline::sampleRow(const WarpedRow& row, const float* along, int n, const float* weight, float* out) const
+	{
+		return wideLoops() ? sampleRow2DWide<FourWeights>(samples.data(), width, width, height, row, along, n, weight, out)
+			: sampleRow2DBody<FourWeights>(samples.data(), width, width, height, row, along, n, weight, out);
+	}
+
+	//quintic B-spline interpolation
+	QuinticBspline::QuinticBspline(Image2D& image)
+	{
+		setImage(image);
+	}
+
+	void QuinticBspline::setImage(Image2D& image)
+	{
+		if (image.height < 5 || image.width < 5)
+		{
+			std::cerr << "Too small image:" << image.width << ", " << image.height << std::endl;
+		}
+		else
+		{
+			interp_img = &image;
+			height = image.height;
+			width = image.width;
+		}
+	}
+
+	//Turns `n` lots of `m` values, `stride` apart, into the coefficients whose spline goes
+	//through them, the picture being mirrored at its edges (M. Unser et al, IEEE Transactions on
+	//Signal Processing (1993) 41(2): 821-833). In double: each value is a running sum.
+	static void quinticCoefficients(double* c, int n, int m)
+	{
+		const double pole[2] = { std::sqrt(67.5 - std::sqrt(4436.25)) + std::sqrt(26.25) - 6.5,
+			std::sqrt(67.5 + std::sqrt(4436.25)) - std::sqrt(26.25) - 6.5 };
+		std::vector<double> first(m);
+		for (double z : pole)
+		{
+			const double gain = (1.0 - z) * (1.0 - 1.0 / z);
+			for (size_t i = 0; i < (size_t)n * m; i++) c[i] *= gain;
+			//0.43 to the fortieth is nothing
+			std::fill(first.begin(), first.end(), 0.0);
+			double power = 1.0;
+			for (int i = 0; i < 40; i++, power *= z)
+			{
+				int from = i % (2 * n - 2);
+				if (from >= n) from = 2 * n - 2 - from;
+				for (int k = 0; k < m; k++) first[k] += power * c[(size_t)from * m + k];
+			}
+			std::copy(first.begin(), first.end(), c);
+			for (int i = 1; i < n; i++)
+			{
+				double* const here = c + (size_t)i * m;
+				for (int k = 0; k < m; k++) here[k] += z * here[k - m];
+			}
+			double* const last = c + (size_t)(n - 1) * m;
+			for (int k = 0; k < m; k++) last[k] = z / (z * z - 1.0) * (z * last[k - m] + last[k]);
+			for (int i = n - 2; i >= 0; i--)
+			{
+				double* const here = c + (size_t)i * m;
+				for (int k = 0; k < m; k++) here[k] = z * (here[k + m] - here[k]);
+			}
+		}
+	}
+
+	void QuinticBspline::prepare()
+	{
+		line = (size_t)width + 2 * MARGIN;
+		coefficients.resize(line * (height + 2 * MARGIN));
+		float* const origin = coefficients.data() + MARGIN * line + MARGIN;
+		const int LOT = 32; //columns, or rows, filtered together
+
+#pragma omp parallel
+		{
+			std::vector<double> lot((size_t)LOT * std::max(width, height));
+#pragma omp for
+			for (int from = 0; from < height; from += LOT)
+			{
+				const int m = std::min(LOT, height - from);
+				for (int x = 0; x < width; x++)
+					for (int k = 0; k < m; k++) lot[(size_t)x * m + k] = interp_img->eg_mat(from + k, x);
+				quinticCoefficients(lot.data(), width, m);
+				for (int x = 0; x < width; x++)
+					for (int k = 0; k < m; k++) origin[(from + k) * line + x] = (float)lot[(size_t)x * m + k];
+			}
+#pragma omp for
+			for (int from = 0; from < width; from += LOT)
+			{
+				const int m = std::min(LOT, width - from);
+				for (int y = 0; y < height; y++) std::copy_n(origin + y * line + from, m, &lot[(size_t)y * m]);
+				quinticCoefficients(lot.data(), height, m);
+				for (int y = 0; y < height; y++)
+					for (int k = 0; k < m; k++) origin[y * line + from + k] = (float)lot[(size_t)y * m + k];
+			}
+			//mirrored over the edges, as the picture was taken to be
+#pragma omp for
+			for (int y = 0; y < height; y++)
+			{
+				float* const row = origin + y * line;
+				for (int i = 1; i <= MARGIN; i++)
+				{
+					row[-i] = row[i];
+					row[width - 1 + i] = row[width - 1 - i];
+				}
+			}
+		}
+		for (int i = 1; i <= MARGIN; i++)
+		{
+			float* const start = coefficients.data() + MARGIN * line;
+			std::copy_n(start + i * line, line, start - i * line);
+			std::copy_n(start + (height - 1 - i) * line, line, start + (height - 1 + i) * line);
+		}
+	}
+
+	float QuinticBspline::compute(Point2D& location)
+	{
+		//written so that a NaN is out of bounds
+		if (!(location.x >= 1 && location.y >= 1 && location.x < width - 2 && location.y < height - 2))
+		{
+			return OUT_OF_BOUNDS;
+		}
+		const int x = (int)location.x;
+		const int y = (int)location.y;
+		float across[6], down[6];
+		quinticWeights(location.x - x, across);
+		quinticWeights(location.y - y, down);
+
+		//counted from the one just before the place, as in BicubicBspline
+		const float* row = coefficients.data() + (y + MARGIN - 2) * line + x + MARGIN - 2;
+		const float middle = row[2 * line + 2];
+		float value = 0.f;
+		for (int i = 0; i < 6; i++, row += line)
+		{
+			float sum = 0.f;
+			for (int k = 0; k < 6; k++) sum += across[k] * (row[k] - middle);
+			value += down[i] * sum;
+		}
+		return middle + value;
+	}
+
+	bool QuinticBspline::sampleRow(const WarpedRow& row, const float* along, int n, const float* weight, float* out) const
+	{
+		const float* const origin = coefficients.data() + MARGIN * line + MARGIN;
+		return wideLoops() ? sampleRow2DWide<SixWeights>(origin, line, width, height, row, along, n, weight, out)
+			: sampleRow2DBody<SixWeights>(origin, line, width, height, row, along, n, weight, out);
 	}
 
 	//tricubic B-spline interpolation
@@ -219,7 +389,7 @@ namespace opencorr
 
 	//Filters along the lines, each of `n` values and `stride` after the one before: line i of
 	//`out` from the seven lines on either side of line i of `in`, the outermost repeated.
-	OPENCORR_WIDE static void prefilterLines(const float* in, size_t stride, int lines, int n, const float* factor, float* out)
+	static OPENCORR_BODY void prefilterLinesBody(const float* in, size_t stride, int lines, int n, const float* factor, float* out)
 	{
 		for (int i = 0; i < lines; i++, out += n)
 		{
@@ -235,6 +405,17 @@ namespace opencorr
 				for (int k = 0; k < n; k++) out[k] += f * (before[k] + after[k]);
 			}
 		}
+	}
+
+	OPENCORR_WIDE static void prefilterLinesWide(const float* in, size_t stride, int lines, int n, const float* factor, float* out)
+	{
+		prefilterLinesBody(in, stride, lines, n, factor, out);
+	}
+
+	static void prefilterLines(const float* in, size_t stride, int lines, int n, const float* factor, float* out)
+	{
+		if (wideLoops()) prefilterLinesWide(in, stride, lines, n, factor, out);
+		else prefilterLinesBody(in, stride, lines, n, factor, out);
 	}
 
 	//Filtered in place, a plane at a time: a second volume to filter into would be the most
@@ -340,7 +521,7 @@ namespace opencorr
 	}
 
 	//as BicubicBspline's
-	OPENCORR_WIDE bool TricubicBspline::sampleRow(const WarpedRow& row, const float* along, int n, const float* weight, float* out) const
+	static OPENCORR_BODY bool sampleRow3DBody(const float* coefficients, int dim_x, int dim_y, int dim_z, const WarpedRow& row, const float* along, int n, const float* weight, float* out)
 	{
 		const float right = (float)(dim_x - 2), bottom = (float)(dim_y - 2), back = (float)(dim_z - 2);
 		const size_t line = dim_x, slice = line * dim_y;
@@ -385,7 +566,7 @@ namespace opencorr
 			{
 				for (to = from + 1; to < m && column[to] == column[to - 1] + 1 && above[to] == above[from] && before[to] == before[from]; to++);
 				const int length = to - from;
-				const float* const s = coefficient[0][0] + (before[from] - 1) * slice + (above[from] - 1) * line + column[from] - 1;
+				const float* const s = coefficients + (before[from] - 1) * slice + (above[from] - 1) * line + column[from] - 1;
 				if (length < SHORT)
 				{
 					for (int i = from; i < to; i++)
@@ -430,6 +611,16 @@ namespace opencorr
 			}
 		}
 		return true;
+	}
+
+	OPENCORR_WIDE static bool sampleRow3DWide(const float* coefficients, int dim_x, int dim_y, int dim_z, const WarpedRow& row, const float* along, int n, const float* weight, float* out)
+	{
+		return sampleRow3DBody(coefficients, dim_x, dim_y, dim_z, row, along, n, weight, out);
+	}
+
+	bool TricubicBspline::sampleRow(const WarpedRow& row, const float* along, int n, const float* weight, float* out) const
+	{
+		return wideLoops() ? sampleRow3DWide(coefficient[0][0], dim_x, dim_y, dim_z, row, along, n, weight, out) : sampleRow3DBody(coefficient[0][0], dim_x, dim_y, dim_z, row, along, n, weight, out);
 	}
 
 }//namespace opencorr

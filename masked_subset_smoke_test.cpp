@@ -35,15 +35,24 @@
     same point unmasked is rejected, which proves the case is the right one.
  7. ICLM2D1, ICLM2D2, NR2D1 and SimplexMatch2D, each beside a moving hole:
     masked at the far-field level where unmasked is pulled off, the far field
-    bit-identical, the floor, blind to the bit to what shows through the hole,
+    bit-identical, the floor, all but blind to what shows through the hole,
     and masked pixels carried off the target not rejecting the point.
  8. Both new statuses are described and count as failures.
  9. Uncertainty2D: sigma over the valid pixels only (larger beside the hole
     than the full subset would claim), unchanged where the mask does not reach.
  10. FFTCC2D: a masked starting guess finds the specimen's movement where the
     unmasked one locks onto the static background.
+ 11. A crack with the specimen on both sides, each moving its own way: every solver keeps
+    to the side the point lies on (red until 2026-12-28: both sides were correlated).
  Plus: the masked mean and norm on a lopsided 3 x 5 subset by hand, and a swap of
- what shows through the hole, which must change nothing beside it.
+ what shows through the hole, which must change next to nothing beside it.
+
+ Until 2026-12-28 that was nothing at all, to the bit. QuinticBspline reads a filtered
+ picture, where a pixel draws a little on those farther off: with another background,
+ brighter by 30 and flatter, points beside the hole move by 0.0013 px at most (0.0024 with
+ second-order subsets). It is still the better bargain: the same points were 0.004 px off
+ with four samples, and are 0.001 to 0.002 off now. A pull-in of 3 px instead of 2 would
+ halve that again and cost a row of points.
 
  Written red first (2026-10-11), against stubs: 35 checks failed. NEGATIVE
  CHECKS, 28 mutations, each caught by the case named unless said: the first
@@ -512,8 +521,7 @@ int main()
 	cout << endl << "=== what shows through the hole takes no part ===" << endl;
 	{
 		//the same specimen and motion, a different background behind the hole, of another
-		//brightness and contrast; masked, every figure beside the hole must stay put. To the
-		//bit, measured: nothing a masked subset reads reaches into the hole once pulled in.
+		//brightness and contrast; masked, every figure beside the hole must all but stay put.
 		//The one exception is sigma's NOISE estimate, which is taken once over the whole
 		//reference image and so does see the hole (0.5 per cent here, 3 on a stretched
 		//speckle); it is divided out, leaving the subset's own gradient energy.
@@ -546,9 +554,9 @@ int main()
 			ds = max(ds, fabs((a[i].result.sigma / noise_a) / (b[i].result.sigma / noise_b) - 1.f));
 			db = max(db, fabs(a[i].result.beta / b[i].result.beta - 1.f));
 		}
-		check("displacement, to the bit", du == 0.f, to_string(du) + " px apart");
-		check("correlation, to the bit", dz == 0.f, to_string(dz) + " apart");
-		check("match conditioning, to the bit", db == 0.f, to_string(db) + " apart");
+		check("displacement, nearly", du < 0.002f, to_string(du) + " px apart");
+		check("correlation, nearly", dz < 5e-5f, to_string(dz) + " apart");
+		check("match conditioning, nearly", db < 2e-3f, to_string(db) + " apart");
 		check("noise floor, once the whole-image noise estimate is divided out", ds < 1.0e-4f,
 			to_string(100.f * ds) + " per cent apart");
 	}
@@ -708,8 +716,8 @@ int main()
 				dz = max(dz, fabs(a[i].result.zncc - b[i].result.zncc));
 				all_solved = all_solved && a[i].result.zncc > 0.f && b[i].result.zncc > 0.f;
 			}
-			check(name + ": a different background behind the hole changes nothing beside it, to the bit",
-				all_solved && du == 0.f && dz == 0.f, to_string(du) + " px, " + to_string(dz) + " apart");
+			check(name + ": a different background behind the hole changes next to nothing beside it",
+				all_solved && du < 0.004f && dz < 5e-5f, to_string(du) + " px, " + to_string(dz) + " apart");
 
 			//masked pixels carried off the target do not reject the point
 			solver.setImages(ref, tar_shift);
@@ -920,6 +928,76 @@ int main()
 
 		Image3D moved = std::move(before);
 		check("a volume moves without its voxels being copied, and leaves nothing behind", before.vol_mat == nullptr && moved.vol_mat != nullptr);
+	}
+
+	//--- 11. a subset beside a crack keeps to its own side ---
+	cout << endl << "=== a crack: each side for itself ===" << endl;
+	{
+		//The part above y = 100 moves up by 0.8 px and the part below down by 0.7: a crack 1.5 px
+		//open, drawn as a cut 3 px wide. Both sides are the specimen, and correlate well together.
+		Image2D whole(kWidth, kHeight), open(kWidth, kHeight);
+		for (int y = 0; y < kHeight; y++)
+			for (int x = 0; x < kWidth; x++)
+			{
+				whole.eg_mat(y, x) = specimen.at((float)x, (float)y);
+				open.eg_mat(y, x) = kTargetOffset + kTargetGain * specimen.at(x - 0.3f, y < 100 ? y + 0.8f : y - 0.7f);
+			}
+		OrderedRegion2D cracked;
+		cracked.add(make_unique<Polygon2D>(vector<int>{ 0, kWidth - 1, kWidth - 1, 0 }, vector<int>{ 0, 0, kHeight - 1, kHeight - 1 }));
+		cracked.cut(make_unique<Polygon2D>(vector<int>{ -10, kWidth + 10, kWidth + 10, -10 }, vector<int>{ 98, 98, 101, 101 }));
+		const ValidPixelMask2D sides(cracked, kWidth, kHeight, 2);
+
+		vector<Point2D> beside;
+		for (int x : { 40, 87, 131, 190 })
+			for (int d : { 4, 7, 12 })
+			{
+				beside.push_back(Point2D((float)x, (float)(98 - d)));
+				beside.push_back(Point2D((float)x, (float)(101 + d)));
+			}
+		auto worstOf = [&](DIC& solver) {
+			solver.setImages(whole, open);
+			solver.prepare();
+			solver.setValidPixels(&sides);
+			vector<POI2D> queue;
+			for (const Point2D& at : beside)
+			{
+				POI2D poi(at);
+				poi.deformation.v = at.y < 100 ? -1.f : 1.f;
+				queue.push_back(poi);
+			}
+			solver.compute(queue);
+			solver.setValidPixels(nullptr);
+			float worst = 0.f;
+			for (const POI2D& poi : queue)
+				worst = max(worst, poi.result.zncc > 0.f ? hypot(poi.deformation.u - 0.3f, poi.deformation.v - (poi.y < 100 ? -0.8f : 0.7f)) : 9.f);
+			return worst;
+		};
+		ICGN2D1 icgn1(kRadius, kRadius, 0.001f, 30, 1);
+		ICGN2D2 icgn2(kRadius, kRadius, 0.001f, 30, 1);
+		ICLM2D1 iclm(kRadius, kRadius, 0.001f, 60, 1);
+		NR2D1 nr(kRadius, kRadius, 0.001f, 30, 1);
+		SimplexMatch2D simplex(kRadius, kRadius, 1);
+		const float a = worstOf(icgn1), b = worstOf(icgn2), c = worstOf(iclm), d = worstOf(nr), e = worstOf(simplex);
+		check("ICGN2D1 beside a crack", a < 0.02f, to_string(a) + " px at worst");
+		check("ICGN2D2 beside a crack", b < 0.03f, to_string(b) + " px at worst");
+		check("ICLM2D1 beside a crack", c < 0.02f, to_string(c) + " px at worst");
+		check("NR2D1 beside a crack", d < 0.02f, to_string(d) + " px at worst");
+		check("SimplexMatch2D beside a crack", e < 0.03f, to_string(e) + " px at worst");
+
+		//4 px above the cut: the subset holds 23 rows of its own side, pulled in, and 9 of the other
+		check("only its own side is counted", sides.validCount(87, 94, 16, 16) == 33 * 18, to_string(sides.validCount(87, 94, 16, 16)));
+		//A row of worn speckles divides nothing, and the crack still does.
+		ValidPixelMask2D worn(sides);
+		Eigen::Array<uint8_t, Eigen::Dynamic, Eigen::Dynamic> gone = Eigen::Array<uint8_t, Eigen::Dynamic, Eigen::Dynamic>::Zero(kHeight, kWidth);
+		gone.row(88).setOnes();
+		gone.row(100).setOnes();
+		worn.leaveOut(gone);
+		check("what is left out divides nothing", worn.validCount(87, 94, 16, 16) == 33 * 17 && !worn.isValid(87, 88)
+			&& worn.isValid(87, 87) && worn.validCount(87, 60, 16, 16) == 33 * 33, to_string(worn.validCount(87, 94, 16, 16)));
+		//A center in the cut itself belongs to the side nearer to it.
+		Eigen::MatrixXf weight;
+		sides.fillWeight(87, 98, 16, 16, weight);
+		check("a center on the cut's edge takes the nearer side", weight(0, 16) == 1.f && weight(32, 16) == 0.f);
 	}
 
 	cout << endl << (failures == 0 ? "ALL PASS" : to_string(failures) + " FAILED") << endl;

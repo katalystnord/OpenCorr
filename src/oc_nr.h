@@ -42,7 +42,12 @@ namespace opencorr
 		//wide vector unit, while operator new guarantees only 16 bytes. See the
 		//fuller note in oc_icgn.h.
 		EIGEN_MAKE_ALIGNED_OPERATOR_NEW
-		float*** sd_img; //steepest descent image
+		float*** sd_img = nullptr; //steepest descent image
+
+		NR2D1_() = default;
+		NR2D1_(const NR2D1_&) = delete;
+		NR2D1_& operator=(const NR2D1_&) = delete;
+		~NR2D1_() { delete3D(sd_img); }
 
 		static std::unique_ptr<NR2D1_> allocate(int subset_radius_x, int subset_radius_y);
 		static void release(std::unique_ptr<NR2D1_>& instance);
@@ -53,9 +58,9 @@ namespace opencorr
 	{
 	private:
 		std::unique_ptr<Gradient2D4> tar_gradient; //gradient for calculating Hessian matrix of reference subset
-		std::unique_ptr<BicubicBspline> tar_interp; //interpolation for generating target subset during iteration
-		std::unique_ptr<BicubicBspline> tar_interp_x; //interpolation for generating target gradient along axis-x during iteration
-		std::unique_ptr<BicubicBspline> tar_interp_y; //interpolation for generating target gradient along axis-y during iteration
+		std::unique_ptr<QuinticBspline> tar_interp; //interpolation for generating target subset during iteration
+		std::unique_ptr<QuinticBspline> tar_interp_x; //interpolation for generating target gradient along axis-x during iteration
+		std::unique_ptr<QuinticBspline> tar_interp_y; //interpolation for generating target gradient along axis-y during iteration
 
 		float conv_criterion; //convergence criterion: norm of maximum deformation increment in subset
 		float stop_condition; //stop condition: max iteration
@@ -65,6 +70,7 @@ namespace opencorr
 
 	public:
 		NR2D1(int subset_radius_x, int subset_radius_y, float conv_criterion, float stop_condition, int thread_number);
+		void setSubset(int radius_x, int radius_y) override; //the buffers follow
 		~NR2D1();
 
 		void prepare(); //calculate gradient maps and interpolation coefficient tables of tar image and gradients

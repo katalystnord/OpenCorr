@@ -19,6 +19,9 @@
     four affine gradient terms (ux/uy/vx/vy) that ReliabilityGuided2D/
     SequenceTracker2D also feed across this module boundary -- verified a
     NaN confined to ux alone is still rejected.
+ 5. The default number of steps lets nearly every point of check 1 settle.
+    Until 2026-12-27 it was 200, which stopped most of them; the test shown to
+    fail with that number.
 */
 
 #include <iostream>
@@ -72,7 +75,7 @@ int main()
 	simplex.compute(poi_simplex);
 
 	float max_diff_u = 0.f, max_diff_v = 0.f;
-	int compared = 0;
+	int compared = 0, settled = 0;
 	for (size_t i = 0; i < poi_icgn.size(); i++)
 	{
 		if (poi_icgn[i].result.zncc < 0.9f) continue; //only compare where ICGN itself succeeded
@@ -81,12 +84,19 @@ int main()
 		max_diff_u = max(max_diff_u, du);
 		max_diff_v = max(max_diff_v, dv);
 		compared++;
+		if (poi_simplex[i].result.zncc > 0.f) settled++;
 	}
 	cout << "  compared " << compared << " POIs, max |du|=" << max_diff_u << " max |dv|=" << max_diff_v
 		<< " (ICGN mean ZNCC-qualifying POIs only)" << endl;
 	bool sanity_ok = compared > 0 && max_diff_u < 0.05f && max_diff_v < 0.05f;
 	cout << "  " << (sanity_ok ? "PASS" : "FAIL") << endl;
 	if (!sanity_ok) failures++;
+
+	//--- check 5: the default number of steps is enough ---
+	bool settled_ok = compared > 0 && settled >= 0.95f * compared;
+	cout << "  settled with the default number of steps: " << settled << " of " << compared
+		<< "  " << (settled_ok ? "PASS" : "FAIL") << endl;
+	if (!settled_ok) failures++;
 
 	//--- check 2: synthetic low-contrast subset with known ground truth ---
 	cout << endl << "=== Motivating case: low-contrast subset, known sub-pixel translation ===" << endl;

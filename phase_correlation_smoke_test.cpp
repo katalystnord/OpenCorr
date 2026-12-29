@@ -50,6 +50,20 @@ int main()
 	cout << "  " << (exact_ok ? "PASS" : "FAIL") << ": exact recovery of circular shift" << endl;
 	if (!exact_ok) failures++;
 
+	//--- the size of the gray values says nothing about the movement: at 16 bits and more the
+	//strongest frequencies used to overflow and drop out ---
+	{
+		Image2D strong_ref(w, h), strong_shifted(w, h);
+		strong_ref.eg_mat = ref_img.eg_mat * 1e7f;
+		strong_shifted.eg_mat = shifted_img.eg_mat * 1e7f;
+		float strong_u = 0.f, strong_v = 0.f;
+		const float strong = phase_corr.compute(strong_ref, strong_shifted, strong_u, strong_v);
+		const bool same = strong_u == u && strong_v == v && fabs(strong - confidence) < 1e-3f;
+		cout << "  ten million times the gray values: (" << strong_u << ", " << strong_v << "), peak magnitude=" << strong << endl;
+		cout << "  " << (same ? "PASS" : "FAIL") << ": the same answer at any gray scale" << endl;
+		if (!same) failures++;
+	}
+
 	//--- check 2: cross-check against FFTCC2D on real motion ---
 	cout << endl << "=== Cross-check against FFTCC2D on real motion ===" << endl;
 	Image2D tar_img("examples/2d_dic/oht_cfrp_4.bmp");

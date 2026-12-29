@@ -57,6 +57,7 @@ namespace opencorr
 
 	public:
 		FFTCC2D(int subset_radius_x, int subset_radius_y, int thread_number);
+		void setSubset(int radius_x, int radius_y) override; //the buffers follow
 		~FFTCC2D();
 
 		void prepare();
@@ -78,6 +79,7 @@ namespace opencorr
 
 	public:
 		FFTCC3D(int subset_radius_x, int subset_radius_y, int subset_radius_z, int thread_number);
+		void setSubset(int radius_x, int radius_y, int radius_z) override; //the buffers follow
 		~FFTCC3D();
 
 		void prepare();

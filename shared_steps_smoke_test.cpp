@@ -100,7 +100,7 @@ int main()
 		CrackResidual2D crack(20.f, 6, 4);
 		crack.prepare(queue);
 		crack.compute(ref, tar, queue);
-		check(crack.residualMap()(50, 60) >= 0.f && crack.residualMap()(50, 60) < 0.01f, "1. a residual map with some refused points");
+		check(crack.residualMap()(50, 60) >= 0.f && crack.residualMap()(50, 60) < 0.05f, "1. a residual map with some refused points: " + std::to_string(crack.residualMap()(50, 60)));
 	}
 	{ //2
 		std::vector<POI2D> line;

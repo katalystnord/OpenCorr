@@ -13,6 +13,7 @@
  */
 
 #include <algorithm>
+#include <limits>
 #include <string>
 
 #include "oc_mask.h"
@@ -76,7 +77,25 @@ namespace opencorr
 		valid = 1 - invalid;
 	}
 
+	void ValidPixelMask2D::leaveOut(const Eigen::Array<uint8_t, Eigen::Dynamic, Eigen::Dynamic>& pixels)
+	{
+		if (pixels.rows() != height || pixels.cols() != width)
+		{
+			throw std::string("ValidPixelMask2D: a value is needed for each pixel of the image");
+		}
+		if (left_out.size() == 0)
+		{
+			left_out.setZero(height, width);
+		}
+		left_out = (left_out != 0 || pixels != 0).cast<uint8_t>();
+	}
+
 	bool ValidPixelMask2D::isValid(int x, int y) const
+	{
+		return isGround(x, y) && (left_out.size() == 0 || x < 0 || y < 0 || x >= width || y >= height || left_out(y, x) == 0);
+	}
+
+	bool ValidPixelMask2D::isGround(int x, int y) const
 	{
 		if (x < 0 || y < 0 || x >= width || y >= height)
 		{
@@ -95,7 +114,12 @@ namespace opencorr
 				count += isValid(x, y) ? 1 : 0;
 			}
 		}
-		return count;
+		if (count == (2 * radius_x + 1) * (2 * radius_y + 1))
+		{
+			return count; //nearly every subset, and nothing to follow
+		}
+		Eigen::MatrixXf weight;
+		return fillWeight(center_x, center_y, radius_x, radius_y, weight);
 	}
 
 	float ValidPixelMask2D::validShare(int center_x, int center_y, int radius_x, int radius_y) const
@@ -106,15 +130,81 @@ namespace opencorr
 
 	int ValidPixelMask2D::fillWeight(int center_x, int center_y, int radius_x, int radius_y, Eigen::MatrixXf& weight) const
 	{
-		weight.resize(2 * radius_y + 1, 2 * radius_x + 1);
+		const int rows = 2 * radius_y + 1, cols = 2 * radius_x + 1;
+		weight.resize(rows, cols);
 		int count = 0;
-		for (int r = 0; r < weight.rows(); r++)
+		for (int c = 0; c < cols; c++)
 		{
-			for (int c = 0; c < weight.cols(); c++)
+			for (int r = 0; r < rows; r++)
 			{
-				const bool ok = isValid(center_x + c - radius_x, center_y + r - radius_y);
+				const bool ok = isGround(center_x + c - radius_x, center_y + r - radius_y);
 				weight(r, c) = ok ? 1.f : 0.f;
 				count += ok ? 1 : 0;
+			}
+		}
+		if (count == 0)
+		{
+			return 0;
+		}
+		if (count == rows * cols)
+		{
+			return withoutLeftOut(center_x - radius_x, center_y - radius_y, count, weight);
+		}
+
+		int start = radius_x * rows + radius_y; //counted down the columns, as the matrix is kept
+		if (weight(radius_y, radius_x) == 0.f)
+		{
+			int nearest = std::numeric_limits<int>::max();
+			for (int c = 0; c < cols; c++)
+			{
+				for (int r = 0; r < rows; r++)
+				{
+					const int distance = (r - radius_y) * (r - radius_y) + (c - radius_x) * (c - radius_x);
+					if (weight(r, c) != 0.f && distance < nearest)
+					{
+						nearest = distance;
+						start = c * rows + r;
+					}
+				}
+			}
+		}
+		//2 marks what is reached
+		std::vector<int> reached(1, start);
+		weight.data()[start] = 2.f;
+		for (size_t i = 0; i < reached.size(); i++)
+		{
+			const int r = reached[i] % rows, c = reached[i] / rows;
+			const int beside[4][2] = { { r - 1, c }, { r + 1, c }, { r, c - 1 }, { r, c + 1 } };
+			for (const auto& at : beside)
+			{
+				const int x = center_x + at[1] - radius_x, y = center_y + at[0] - radius_y;
+				if (at[0] >= 0 && at[1] >= 0 && at[0] < rows && at[1] < cols && weight(at[0], at[1]) == 1.f
+					&& x >= 0 && y >= 0 && x < width && y < height)
+				{
+					weight(at[0], at[1]) = 2.f;
+					reached.push_back(at[1] * rows + at[0]);
+				}
+			}
+		}
+		weight = (weight.array() == 2.f).cast<float>();
+		return withoutLeftOut(center_x - radius_x, center_y - radius_y, (int)reached.size(), weight);
+	}
+
+	int ValidPixelMask2D::withoutLeftOut(int left, int top, int count, Eigen::MatrixXf& weight) const
+	{
+		if (left_out.size() == 0)
+		{
+			return count;
+		}
+		for (int c = 0; c < weight.cols(); c++)
+		{
+			for (int r = 0; r < weight.rows(); r++)
+			{
+				if (weight(r, c) != 0.f && !isValid(left + c, top + r))
+				{
+					weight(r, c) = 0.f;
+					count--;
+				}
 			}
 		}
 		return count;
@@ -122,7 +212,7 @@ namespace opencorr
 
 	int ValidPixelMask2D::invalidCount() const
 	{
-		return (int)(valid == 0).count();
+		return (int)(left_out.size() == 0 ? (valid == 0).count() : (valid == 0 || left_out != 0).count());
 	}
 
 

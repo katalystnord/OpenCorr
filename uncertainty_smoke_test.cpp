@@ -168,7 +168,7 @@ int main()
 		//case 4: znssd()'s own out-of-bounds guard -- a POI whose REFERENCE position passes
 		//compute()'s coarse bounds precondition, but whose already-converged deformation.u
 		//warps the TARGET subset entirely outside the image. Without znssd()'s own guard,
-		//BicubicBspline's -1.f out-of-bounds sentinel would be sampled as if it were a real
+		//QuinticBspline's -1.f out-of-bounds sentinel would be sampled as if it were a real
 		//pixel intensity and silently blended into gamma_0/gamma_p/gamma_m.
 		POI2D poi_warped_oob(Point2D(32.f, 32.f));
 		poi_warped_oob.result.zncc = 0.9f;

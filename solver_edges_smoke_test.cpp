@@ -35,6 +35,22 @@
     buffers of the last point's size, and crashed.
 12. Cubes that touch the faces of their volume. The volume solver works out the
     slopes of each cube itself, and a slope needs two voxels on either side.
+
+ And on 2026-12-28:
+
+13. How sharp a match is (beta), after a second-order solve. The curvature was dropped
+    where it was probed, so it was asked beside the answer: ten times too large for a
+    bend of 0.0012 a pixel.
+14. A solver given another subset radius after it was made. The buffers kept their first
+    size and were written past, or the transform kept its first shape.
+15. The simplex search from a guess off the picture. It answered with a correlation of
+    minus five billion, which no reason belongs to.
+16. An error that repeats with every pixel of movement. The solvers read photographs
+    with four samples along each direction, and were off by up to 0.014 px, all the same way, without any noise.
+    On a pattern of its own: the dots above have edges a quarter of a pixel wide, finer
+    than pixels can hold, and no way of reading them is right.
+17. EpipolarSearch with one camera above the other. The epipolar line stands upright, and
+    its slope against x was divided by zero: no point was found.
 */
 
 #include <algorithm>
@@ -537,6 +553,165 @@ int main()
 		}
 		check(solved == tried && off < 0.02, "12. " + std::to_string(solved) + " of " + std::to_string(tried)
 			+ " cubes against the faces of a volume, at worst " + std::to_string(off) + " voxels off");
+	}
+
+	//--- 13. beta after a second-order solve ---
+	{
+		const int n = 120, c = 60;
+		const std::vector<Dot> scene = dots(n, n, 0.06);
+		Image2D ref = render(n, n, scene, n, n, shifted(0, 0));
+		auto beta = [&](float bend) {
+			//where a pixel of the target came from: x + bend / 2 (x - c)^2 undone
+			Image2D tar = render(n, n, scene, n, n, [&](double x, double y) {
+				double from = x;
+				for (int i = 0; i < 20; i++) from = x - 0.5 * bend * (from - c) * (from - c);
+				return Point2D((float)from, (float)y);
+			});
+			POI2D p(Point2D((float)c, (float)c));
+			p.deformation.uxx = bend;
+			p.result.zncc = 0.99f;
+			Uncertainty2D sharp(16, 16, 1);
+			sharp.setImages(ref, tar);
+			sharp.prepare();
+			sharp.compute(&p);
+			return p.result.beta;
+		};
+		const float flat = beta(0.f);
+		bool ok = flat > 0;
+		std::string said = "13. beta " + std::to_string(flat) + " without a bend, with one";
+		for (float bend : { 0.0005f, 0.0012f, 0.002f, -0.0015f })
+		{
+			const float b = beta(bend);
+			ok = ok && std::fabs(b / flat - 1) < 0.2f;
+			said += " " + std::to_string(b);
+		}
+		check(ok, said);
+	}
+
+	//--- 14. another radius after a solver was made ---
+	{
+		const int n = 160;
+		const std::vector<Dot> scene = dots(n, n, 0.06);
+		Image2D ref = render(n, n, scene, n, n, shifted(0, 0)), tar = render(n, n, scene, n, n, shifted(3.3, -2.2));
+		auto solve = [&](DIC& solver, bool started) {
+			POI2D p(Point2D(80.f, 80.f));
+			if (started) { p.deformation.u = 3; p.deformation.v = -2; }
+			solver.setImages(ref, tar);
+			solver.prepare();
+			solver.compute(&p);
+			return p;
+		};
+		//beta and sigma, of an answer that is given
+		auto judge = [&](Uncertainty2D& u) {
+			POI2D p(Point2D(80.f, 80.f));
+			p.deformation.u = 3.3f; p.deformation.v = -2.2f; p.result.zncc = 0.99f;
+			u.setImages(ref, tar);
+			u.prepare();
+			u.compute(&p);
+			return p;
+		};
+		bool ok = true;
+		for (int r : { 20, 7 })
+		{
+			auto same = [&](const POI2D& a, const POI2D& b) {
+				return a.deformation.u == b.deformation.u && a.deformation.v == b.deformation.v && a.result.zncc == b.result.zncc
+					&& a.result.sigma == b.result.sigma && a.result.beta == b.result.beta;
+			};
+			FFTCC2D f(12, 12, 1), f2(r, r, 1);
+			NR2D1 g(12, 12, 0.001f, 30, 1), g2(r, r, 0.001f, 30, 1);
+			SimplexMatch2D s(12, 12, 1), s2(r, r, 1);
+			Uncertainty2D u(12, 12, 1), u2(r, r, 1);
+			f.setSubset(r, r); g.setSubset(r, r); s.setSubset(r, r); u.setSubset(r, r);
+			ok = ok && same(solve(f, false), solve(f2, false)) && same(solve(g, true), solve(g2, true))
+				&& same(solve(s, true), solve(s2, true)) && same(judge(u), judge(u2));
+		}
+		Image3D before(40, 40, 40), after(40, 40, 40);
+		std::mt19937 rng(5);
+		std::uniform_real_distribution<float> any(0, 200);
+		for (int z = 0; z < 40; z++) for (int y = 0; y < 40; y++) for (int x = 0; x < 40; x++) before.vol_mat[z][y][x] = any(rng);
+		for (int z = 0; z < 40; z++) for (int y = 0; y < 40; y++) for (int x = 0; x < 40; x++) after.vol_mat[z][y][x] = before.vol_mat[z][y][std::max(0, x - 2)];
+		FFTCC3D v(5, 5, 5, 1), v2(8, 8, 8, 1);
+		v.setSubset(8, 8, 8);
+		POI3D a(20, 20, 20), b(20, 20, 20);
+		v.setImages(before, after); v2.setImages(before, after);
+		v.compute(&a); v2.compute(&b);
+		ok = ok && a.deformation.u == 2 && a.deformation.u == b.deformation.u && a.result.zncc == b.result.zncc;
+		check(ok, "14. a radius set later gives the answers of one set from the start");
+	}
+
+	//--- 15. the simplex search from a guess off the picture ---
+	{
+		const std::vector<Dot> scene = dots(100, 100, 0.06);
+		Image2D ref = render(100, 100, scene, 100, 100, shifted(0, 0));
+		SimplexMatch2D solver(12, 12, 1);
+		solver.setImages(ref, ref);
+		solver.prepare();
+		POI2D p(Point2D(50.f, 50.f));
+		p.deformation.u = 5000.f;
+		solver.compute(&p);
+		check(p.result.zncc == (float)STATUS_INVALID_SUBSET_OR_GUESS, "15. a guess off the picture: " + std::to_string(p.result.zncc));
+	}
+
+	//--- 16. movements by a part of a pixel ---
+	{
+		const int n = 200;
+		//spots of a sharp photograph: a standard deviation of 0.75 px
+		std::mt19937 rng(11);
+		std::uniform_real_distribution<double> any(0, 1);
+		std::vector<Dot> spots;
+		for (int i = 0; i < 3200; i++) spots.push_back({ any(rng) * n, any(rng) * n, 20 + 60 * any(rng) });
+		auto photo = [&](double u, double v) {
+			Image2D img(n, n);
+			img.eg_mat.setConstant(40.f);
+			for (const Dot& d : spots)
+				for (int y = std::max(0, (int)(d.y + v) - 8); y <= std::min(n - 1, (int)(d.y + v) + 9); y++)
+					for (int x = std::max(0, (int)(d.x + u) - 8); x <= std::min(n - 1, (int)(d.x + u) + 9); x++)
+						img.eg_mat(y, x) += (float)(d.r * std::exp(-(std::pow(x - d.x - u, 2) + std::pow(y - d.y - v, 2)) / (2 * 0.75 * 0.75)));
+			return img;
+		};
+		Image2D ref = photo(0, 0);
+		std::vector<POI2D> grid;
+		for (int y = 30; y < n - 30; y += 10)
+			for (int x = 30; x < n - 30; x += 10) grid.push_back(POI2D(Point2D((float)x, (float)y)));
+		double worst = 0;
+		for (double u : { 0.25, 0.5, 0.75 })
+		{
+			Image2D tar = photo(u, -u);
+			std::vector<POI2D> q = grid;
+			ICGN2D1 solver(14, 14, 0.0002f, 40, 4);
+			solver.setImages(ref, tar);
+			solver.prepare();
+			solver.compute(q);
+			double x = 0, y = 0;
+			for (const POI2D& p : q) { x += p.deformation.u - u; y += p.deformation.v + u; }
+			worst = std::max({ worst, std::fabs(x / q.size()), std::fabs(y / q.size()) });
+		}
+		check(worst < 0.004, "16. moved by a part of a pixel, on average at worst " + std::to_string(worst) + " px off");
+	}
+
+	//--- 17. one camera above the other, straight and a little to the side ---
+	for (float side : { 0.f, -4.f })
+	{
+		Image2D tar = render(W, H, scene, W, H, shifted(0.1 * side, -5));
+		CameraIntrinsics in{};
+		in.fx = in.fy = 1000;
+		in.cx = in.cy = 150;
+		CameraExtrinsics here{}, there{};
+		there.tx = side;
+		there.ty = -50;
+		Calibration upper(in, here), lower(in, there);
+		upper.prepare(H, W);
+		lower.prepare(H, W);
+		EpipolarSearch search(upper, lower, 2);
+		search.setImages(ref, tar);
+		search.setSearch(10, 2);
+		search.setParallax(Point2D(0.f, -11.f)); //6 px wrong, which the search is for
+		search.createICGN(12, 12, 0.05f, 5);
+		search.prepare();
+		POI2D p(150, 150);
+		search.compute(&p);
+		check(std::fabs(p.deformation.u - 0.1 * side) < 0.1 && std::fabs(p.deformation.v + 5) < 0.1 && p.result.zncc > 0.9f,
+			"17. one camera above the other: " + std::to_string(p.deformation.u) + ", " + std::to_string(p.deformation.v));
 	}
 
 	printf("%d failure(s)\n", failures);

@@ -400,9 +400,10 @@ namespace opencorr
 		//issue #19: correlate only the pixels the mask keeps, where it reaches this subset
 		int valid = grid.size();
 		bool masked = false;
+		Eigen::MatrixXf counts;
 		if (valid_pixels != nullptr)
 		{
-			valid = valid_pixels->validCount((int)poi->x, (int)poi->y, grid.radius_x, grid.radius_y);
+			valid = valid_pixels->fillWeight((int)poi->x, (int)poi->y, grid.radius_x, grid.radius_y, counts);
 			masked = valid < grid.size();
 			if (!enoughValid(poi, valid, grid.size()))
 			{
@@ -424,7 +425,7 @@ namespace opencorr
 				{
 					//every column of the steepest descent image is a gradient times something, so
 					//this takes a masked pixel out of the Hessian and of every numerator
-					const float weight = valid_pixels->isValid(left + c, top + r) ? 1.f : 0.f;
+					const float weight = counts(r, c);
 					work.weight[i] = weight;
 					work.gradient[0][i] *= weight;
 					work.gradient[1][i] *= weight;

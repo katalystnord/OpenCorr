@@ -68,10 +68,13 @@ namespace opencorr
 
 	FFTCC2D::FFTCC2D(int subset_radius_x, int subset_radius_y, int thread_number)
 	{
-		this->subset_radius_x = subset_radius_x;
-		this->subset_radius_y = subset_radius_y;
 		this->thread_number = thread_number;
+		setSubset(subset_radius_x, subset_radius_y);
+	}
 
+	void FFTCC2D::setSubset(int radius_x, int radius_y)
+	{
+		DIC::setSubset(radius_x, radius_y);
 		instance_pool.assign(thread_number, FFTCCBuffers({ 2 * subset_radius_y, 2 * subset_radius_x }));
 	}
 
@@ -116,12 +119,15 @@ namespace opencorr
 		if (valid_pixels != nullptr)
 		{
 			weight.assign(subset_size, 1.f);
+			//its subset is one pixel shorter to the right and below than the mask's
+			Eigen::MatrixXf counts;
+			valid_pixels->fillWeight((int)poi->x, (int)poi->y, subset_radius_x, subset_radius_y, counts);
 			valid_count = 0;
 			for (int r = 0; r < subset_height; r++)
 			{
 				for (int c = 0; c < subset_width; c++)
 				{
-					const bool ok = valid_pixels->isValid((int)poi->x + c - subset_radius_x, (int)poi->y + r - subset_radius_y);
+					const bool ok = counts(r, c) != 0.f;
 					weight[r * subset_width + c] = ok ? 1.f : 0.f;
 					valid_count += ok ? 1 : 0;
 				}
@@ -237,6 +243,12 @@ namespace opencorr
 		this->subset_radius_z = subset_radius_z;
 		this->thread_number = thread_number;
 
+		setSubset(subset_radius_x, subset_radius_y, subset_radius_z);
+	}
+
+	void FFTCC3D::setSubset(int radius_x, int radius_y, int radius_z)
+	{
+		DVC::setSubset(radius_x, radius_y, radius_z);
 		instance_pool.assign(thread_number, FFTCCBuffers({ 2 * subset_radius_z, 2 * subset_radius_y, 2 * subset_radius_x }));
 	}
 

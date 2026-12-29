@@ -94,7 +94,7 @@ namespace opencorr
 	class SimplexMatch2D : public DIC, public GradientPopulatingSolver2D
 	{
 	private:
-		std::unique_ptr<BicubicBspline> tar_interp;
+		std::unique_ptr<QuinticBspline> tar_interp;
 
 		int max_iterations;
 		float tolerance;
@@ -113,6 +113,7 @@ namespace opencorr
 
 	public:
 		SimplexMatch2D(int subset_radius_x, int subset_radius_y, int thread_number);
+		void setSubset(int radius_x, int radius_y) override; //the buffers follow
 		~SimplexMatch2D();
 
 		void setIteration(int max_iterations, float tolerance);

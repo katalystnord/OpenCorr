@@ -70,6 +70,19 @@ endif()
 
 add_library(opencorr STATIC ${OPENCORR_SOURCES} deps/hypercine/hypercine.cpp)
 
+# GCC keeps the stack at 16 bytes on 64-bit Windows and still writes AVX registers there as if
+# at 32 (GCC bug 54412): the program ends at once. The assembler can turn those moves into
+# ones that do not mind. Without that, the loops of oc_subset_kernels.h stay four wide.
+if(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    include(CheckCXXCompilerFlag)
+    check_cxx_compiler_flag("-Wa,-muse-unaligned-vector-move" OPENCORR_UNALIGNED_MOVES)
+    if(OPENCORR_UNALIGNED_MOVES)
+        target_compile_options(opencorr PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wa,-muse-unaligned-vector-move>)
+    else()
+        target_compile_definitions(opencorr PRIVATE OPENCORR_NO_WIDE)
+    endif()
+endif()
+
 # OpenCorr's headers use `#include <Eigen>` (the umbrella header with no
 # subpath) rather than the conventional `#include <Eigen/Dense>`, so the
 # Eigen/ subdirectory itself must be on the include path, not just its

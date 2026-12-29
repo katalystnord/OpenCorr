@@ -227,6 +227,39 @@ int main()
 		<< ": a polygon rebuilt from its own read-back vertices is the same region" << endl;
 	if (!roundtrip_ok) failures++;
 
+	//--- outlines that cross themselves as they like, against DICe's sum of angles ---
+	cout << endl << "=== Any outline, against the angles it is seen under ===" << endl;
+	int differ = 0, held = 0;
+	unsigned int state = 7;
+	auto next = [&state](int n) { state = state * 1103515245u + 12345u; return (int)((state >> 16) % (unsigned int)n); };
+	for (int k = 0; k < 2000; k++)
+	{
+		vector<int> rx(3 + next(8)), ry(rx.size());
+		for (size_t i = 0; i < rx.size(); i++) { rx[i] = next(25); ry[i] = next(25); }
+		Polygon2D ring(rx, ry);
+		for (int y = -1; y < 26; y++)
+		{
+			for (int x = -1; x < 26; x++)
+			{
+				bool on_edge = false;
+				double angles = 0.0;
+				for (size_t i = 0; i < rx.size(); i++)
+				{
+					const size_t j = (i + 1) % rx.size();
+					const int ax = rx[i] - x, ay = ry[i] - y, bx = rx[j] - x, by = ry[j] - y;
+					const int cross = ax * by - ay * bx, dot = ax * bx + ay * by;
+					if (cross == 0 && dot <= 0) on_edge = true;
+					angles += atan2((double)cross, (double)dot);
+				}
+				const bool expected = on_edge || fabs(angles) > 3.0;
+				held += expected;
+				differ += ring.contains(x, y) != expected;
+			}
+		}
+	}
+	cout << "  " << (differ == 0 && held > 100000 ? "PASS" : "FAIL") << ": " << differ << " pixels differ, of " << held << " inside" << endl;
+	if (differ != 0 || held <= 100000) failures++;
+
 	cout << endl << (failures == 0 ? "ALL CHECKS PASSED" : "SOME CHECKS FAILED") << " (" << failures << " failure(s))" << endl;
 	return failures == 0 ? 0 : 1;
 }

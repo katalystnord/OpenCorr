@@ -43,11 +43,7 @@ namespace opencorr
 
 	void NR2D1_::release(std::unique_ptr<NR2D1_>& instance)
 	{
-		if (instance->sd_img != nullptr)
-		{
-			delete3D(instance->sd_img);
-		}
-
+		delete3D(instance->sd_img);
 		instance->ref_subset.reset();
 		instance->tar_subset.reset();
 	}
@@ -87,6 +83,12 @@ namespace opencorr
 		this->stop_condition = stop_condition;
 		this->thread_number = thread_number;
 
+		setSubset(subset_radius_x, subset_radius_y);
+	}
+
+	void NR2D1::setSubset(int radius_x, int radius_y)
+	{
+		DIC::setSubset(radius_x, radius_y);
 		instance_pool.resize(thread_number);
 #pragma omp parallel for
 		for (int i = 0; i < thread_number; i++)
@@ -138,7 +140,7 @@ namespace opencorr
 		{
 			tar_interp.reset();
 		}
-		tar_interp = std::make_unique<BicubicBspline>(*tar_img);
+		tar_interp = std::make_unique<QuinticBspline>(*tar_img);
 		tar_interp->prepare();
 
 		//create interpolation coefficient table of gradient along x
@@ -149,7 +151,7 @@ namespace opencorr
 		{
 			tar_interp_x.reset();
 		}
-		tar_interp_x = std::make_unique<BicubicBspline>(gradient_img);
+		tar_interp_x = std::make_unique<QuinticBspline>(gradient_img);
 		tar_interp_x->prepare();
 
 		//create interpolation coefficient table of gradient along y
@@ -159,7 +161,7 @@ namespace opencorr
 		{
 			tar_interp_y.reset();
 		}
-		tar_interp_y = std::make_unique<BicubicBspline>(gradient_img);
+		tar_interp_y = std::make_unique<QuinticBspline>(gradient_img);
 		tar_interp_y->prepare();
 	}
 

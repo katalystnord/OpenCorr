@@ -58,6 +58,43 @@ namespace opencorr
 		bool sampleRow(const WarpedRow& row, const float* along, int n, const float* weight, float* out) const;
 	};
 
+	//The weights of the six samples around a place `t` of the way from the third to the fourth:
+	//the quintic B-spline (P. Thevenaz et al, IEEE Transactions on Medical Imaging (2000) 19(7): 739-758).
+	inline void quinticWeights(float t, float (&w)[6])
+	{
+		const float a = 1.f - t, t2 = t * t, a2 = a * a;
+		w[0] = a2 * a2 * a * (1.f / 120.f);
+		w[1] = (26.f + t * (-50.f + t * (20.f + t * (20.f + t * (-20.f + 5.f * t))))) * (1.f / 120.f);
+		w[2] = (66.f + t2 * (-60.f + t2 * (30.f - 10.f * t))) * (1.f / 120.f);
+		w[3] = (66.f + a2 * (-60.f + a2 * (30.f - 10.f * a))) * (1.f / 120.f);
+		w[4] = (26.f + a * (-50.f + a * (20.f + a * (20.f + a * (-20.f + 5.f * a))))) * (1.f / 120.f);
+		w[5] = t2 * t2 * t * (1.f / 120.f);
+	}
+
+	//What the solvers read photographs with since 2026-12-28. BicubicBspline is off by an amount
+	//that repeats with every pixel of movement, 0.002 to 0.034 px at worst on six pictures moved by
+	//known fractions; this one by 0.0003 to 0.009, with no more scatter under noise. It looks at
+	//six samples along each direction, and at a filtered picture, so a value draws a little on
+	//what lies farther off: by a factor of 0.43 less for each pixel.
+	class QuinticBspline : public Interpolation2D
+	{
+	private:
+		static const int MARGIN = 2; //coefficients kept beyond each edge
+		std::vector<float> coefficients;
+		size_t line = 0; //from one row to the next
+
+	public:
+
+		QuinticBspline(Image2D& image);
+		~QuinticBspline() = default;
+
+		void setImage(Image2D& image); //set image to process
+
+		void prepare(); //takes the image's values as they are now
+		float compute(Point2D& location) override; //within the same bounds as BicubicBspline's
+		bool sampleRow(const WarpedRow& row, const float* along, int n, const float* weight, float* out) const;
+	};
+
 	//the 3D part of module is the implementation of
 	//J. Yang et al, Optics and Lasers in Engineering (2021) 136: 106323.
 	//https://doi.org/10.1016/j.optlaseng.2020.106323

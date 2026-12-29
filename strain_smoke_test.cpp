@@ -301,6 +301,46 @@ int main()
 	volume_strain.compute(volume_queue);
 	check("volume, all three axes", volume_queue[3 * 49 + 3 * 7 + 3].strain_reach, sqrt(300.f));
 
+	//A crack at y = 100, one side moved up by 0.8 px and the other down by 0.7, neither
+	//strained: laid across it, the plane shows the opening as a strain of several per cent.
+	//Red until 2026-12-28, there being no way to say where the crack was.
+	{
+		Image2D nothing(200, 200);
+		OrderedRegion2D cracked;
+		cracked.add(make_unique<Polygon2D>(vector<int>{ 0, 199, 199, 0 }, vector<int>{ 0, 0, 199, 199 }));
+		cracked.cut(make_unique<Polygon2D>(vector<int>{ -10, 210, 210, -10 }, vector<int>{ 99, 99, 101, 101 }));
+		const ValidPixelMask2D sides(cracked, 200, 200, 0);
+		vector<POI2D> plane;
+		vector<POI2DS> surface;
+		for (int y = 22; y <= 178; y += 6)
+			for (int x = 22; x <= 178; x += 6)
+			{
+				if (!sides.isValid(x, y)) continue;
+				const float v = y < 100 ? -0.8f : 0.7f;
+				plane.push_back(POI2D(Point2D((float)x, (float)y)));
+				plane.back().deformation.v = v;
+				plane.back().result.zncc = 1.f;
+				POI2DS space((float)x, (float)y);
+				space.ref_coor = Point3D(0.1f * x, 0.1f * y, 300.f);
+				space.deformation.v = 0.1f * v;
+				space.result.r1r2_zncc = space.result.r1t1_zncc = space.result.r1t2_zncc = 1.f;
+				surface.push_back(space);
+			}
+		Strain sided(25.f, 5, 4);
+		const auto worst = [&](auto& queue, const ValidPixelMask2D* mask) {
+			sided.setValidPixels(mask);
+			sided.prepare(queue);
+			for (auto& poi : queue) poi.strain.eyy = 9.f;
+			sided.compute(queue);
+			float most = 0.f;
+			for (const auto& poi : queue) most = max(most, fabs(poi.strain.eyy));
+			return most;
+		};
+		check("across a crack, photographs (the fixture bites)", worst(plane, nullptr) > 0.02f ? 1.f : 0.f, 1.f);
+		check("each side of a crack for itself, photographs", worst(plane, &sides), 0.f);
+		check("each side of a crack for itself, a surface", worst(surface, &sides), 0.f);
+	}
+
 	failures += surfaceStrainFailures();
 
 	cout << endl << (failures == 0 ? "ALL CHECKS PASSED" : "SOME CHECKS FAILED") << " (" << failures << " failure(s))" << endl;

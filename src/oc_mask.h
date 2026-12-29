@@ -51,15 +51,25 @@ namespace opencorr
 		int width, height;
 		int pull_in;
 
+		//Leaves out further pixels, height x width, where not 0: worn speckles, or a glint. They
+		//are not pulled back from, and ⚑ they divide nothing: the specimen goes on underneath.
+		void leaveOut(const Eigen::Array<uint8_t, Eigen::Dynamic, Eigen::Dynamic>& pixels);
+
 		//after pull-in; true outside the image
 		bool isValid(int x, int y) const;
 
-		//valid pixels in the (2*radius_x + 1) x (2*radius_y + 1) subset centred on
-		//(center_x, center_y), and that count as a share of the whole subset
+		//⚑ What a subset may correlate over is not every valid pixel in it but those CONNECTED
+		//to its center, within the subset: across a crack or a thin cut lies the specimen
+		//too, and it moves another way. Connected along a side, not over a corner,
+		//and not around outside the picture. Where the
+		//center is itself not valid, the valid pixel nearest to it stands for it.
+		//
+		//How many those are in the (2*radius_x + 1) x (2*radius_y + 1) subset centred on
+		//(center_x, center_y), and as a share of the whole subset.
 		int validCount(int center_x, int center_y, int radius_x, int radius_y) const;
 		float validShare(int center_x, int center_y, int radius_x, int radius_y) const;
 
-		//the same subset as a 0/1 weight, rows by y; returns the valid count
+		//the same pixels as a 0/1 weight, rows by y; returns how many
 		int fillWeight(int center_x, int center_y, int radius_x, int radius_y, Eigen::MatrixXf& weight) const;
 
 		//invalid pixels in the whole image, after pull-in
@@ -67,6 +77,9 @@ namespace opencorr
 
 	private:
 		Eigen::Array<uint8_t, Eigen::Dynamic, Eigen::Dynamic> valid; //height x width, 1 = valid
+		Eigen::Array<uint8_t, Eigen::Dynamic, Eigen::Dynamic> left_out; //the same, 1 = left out; empty for none
+		bool isGround(int x, int y) const; //as isValid(), before anything was left out
+		int withoutLeftOut(int left, int top, int count, Eigen::MatrixXf& weight) const; //returns what remains of `count`
 	};
 
 	//The same for a volume: which voxels of the REFERENCE a cube may correlate over. What is

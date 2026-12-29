@@ -17,6 +17,7 @@
 #ifndef _STRAIN_H_
 #define _STRAIN_H_
 
+#include "oc_mask.h"
 #include "oc_array.h"
 #include "oc_nearest_neighbor.h"
 
@@ -52,12 +53,16 @@ namespace opencorr
 	private:
 		std::vector<NearestNeighbor*> instance_pool;
 		NearestNeighbor* getInstance(int tid);
+		//those the fit at this place may use, before their ZNCC is looked at
+		template <typename POI>
+		std::vector<uint32_t> neighborsOf(const POI& poi, const std::vector<POI>& poi_queue);
 
 	protected:
 		float subregion_radius; //radius of subregion
 		int neighbor_number_min; //minimum number of neighbor POI required by fitting
 		float zncc_threshold; //POI with ZNCC above this threshold is regarded available
 		int description; //description of strain, 1 for Lagranian and 2 for Eulerian
+		const ValidPixelMask2D* valid_pixels = nullptr; //which POIs lie on the same ground
 		int approximation; //approximation of strain, 1 for Cauchy strain and 2 for Green strain
 		int thread_number; //CPU thread number
 
@@ -75,6 +80,13 @@ namespace opencorr
 		void setZnccThreshold(float zncc_threshold);
 		void setDescription(int description); //"1" for Lagrangian, "2" for Eulerian
 		void setApproximation(int approximation); //"1" for Cauchy strain, "2" for Green strain
+
+		//⚑ A neighbor counts only if it is connected to the POI over valid pixels, within the
+		//square around the subregion: a plane laid across a crack, or from one specimen to
+		//another beside it, shows the gap opening as strain. For the POIs that have a place
+		//in a picture; nullptr for none. The mask needs no pull-in: a POI beside a cut lies on
+		//ground that would be pulled away. Kept by the caller.
+		void setValidPixels(const ValidPixelMask2D* mask);
 
 		void prepare(std::vector<POI2D>& poi_queue);
 		void prepare(std::vector<POI2DS>& poi_queue);
